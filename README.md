@@ -21,7 +21,7 @@ JSDoc, JSON, Julia, Kotlin, Lua, Make, Markdown, Objective-C, OCaml, Odin, Perl,
 PowerShell, Protocol Buffers, Python, R, Ruby, Rust, Scala, Solidity, SQL, Svelte, Swift,
 TOML, TypeScript and TSX, Verilog, XML and DTD, YAML, Zig.
 
-The crates, their upstream versions and their constants are listed in
+The crates, with their upstream versions and constants, are listed in
 [docs/grammars.md](docs/grammars.md).
 
 ## Speed
@@ -101,7 +101,7 @@ while let Some(found) = matches.next() {
 
 ## Documentation
 
-- [Grammars](docs/grammars.md): every grammar crate, its upstream crate and constants,
+- [Grammars](docs/grammars.md): every grammar crate with its upstream crate and constants,
   and the repository layout.
 - [Differences](docs/api-differences.md) from tree-sitter 0.25.10: chiefly the missing C
   API and WebAssembly support, a `Parser` that is `Send` but not `Sync`, and the C bugs
