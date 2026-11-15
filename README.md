@@ -111,12 +111,12 @@ while let Some(found) = matches.next() {
 
 ## Documentation
 
-- [Grammars](docs/grammars.md): every grammar crate with its upstream crate and constants,
-  and the repository layout.
+- [Grammars](docs/grammars.md) lists every grammar crate with its upstream crate and
+  constants, and the repository layout.
 - [Differences](docs/api-differences.md) from tree-sitter 0.25.10: chiefly the missing C
   API and WebAssembly support, a `Parser` that is `Send` but not `Sync`, and the C bugs
   the port fixes.
-- [Speed](docs/speed.md): the full comparison with C.
+- [Speed](docs/speed.md) has the full comparison with C.
 
 ## Tests
 
