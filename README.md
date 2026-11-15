@@ -1,7 +1,17 @@
-# Mesquite
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mesa-hills-research/mesquite/main/assets/readme-header-dark.svg">
+    <img src="https://raw.githubusercontent.com/mesa-hills-research/mesquite/main/assets/readme-header-light.svg" alt="Mesquite" width="412">
+  </picture>
+</h1>
 
 Mesquite is a pure, safe Rust port of [tree-sitter](https://github.com/tree-sitter/tree-sitter)
 0.25.10 and 58 grammars.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/mesa-hills-research/mesquite/main/docs/images/mesquite-demo-still.png">
+  <img src="https://raw.githubusercontent.com/mesa-hills-research/mesquite/main/docs/images/mesquite-demo.gif" alt="Mesquite highlights all 252,611 lines of SQLite's sqlite3.c in a terminal as they stream past, in 1.19 seconds." width="830">
+</picture>
 
 - **Pure Rust.** No C sources, build scripts or C compiler. The only external
   dependencies are `regex` and `streaming-iterator`.
