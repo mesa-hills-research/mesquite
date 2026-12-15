@@ -39,8 +39,8 @@ pub(crate) fn ts_tree_delete(tree: &mut Tree) {
     ts_subtree_release(&mut pool, std::mem::take(&mut *tree.root));
     ts_subtree_pool_delete(&mut pool);
     ts_language_delete(tree.language);
-    // The caller owns the Tree value and its root slot. Empty them without
-    // moving the slot; Rust drops those allocations when the value is dropped.
+    // The caller owns the Tree value and its root slot. Empty both without
+    // moving the slot. Rust frees the allocations when the value is dropped.
     drop(std::mem::take(&mut tree.included_ranges));
 }
 
@@ -161,8 +161,8 @@ pub(crate) fn ts_tree_print_dot_graph(
     tree: &Tree,
     output: &mut dyn std::io::Write,
 ) -> std::io::Result<()> {
-    // The caller owns the writer; native descriptor duplication/closing is
-    // replaced by borrowing it for the duration of the subtree printer.
+    // Borrow the caller's writer while printing the subtree instead of
+    // duplicating and closing a native descriptor.
     ts_subtree_print_dot_graph(&tree.root, &tree.language, output)
 }
 

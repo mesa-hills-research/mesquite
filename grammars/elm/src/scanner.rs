@@ -1,4 +1,4 @@
-//! Elm's external scanner, translated from `src/scanner.c`.
+//! A Rust translation of Elm's external scanner in `src/scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer, SERIALIZATION_BUFFER_SIZE};
 
@@ -11,8 +11,9 @@ const BLOCK_COMMENT_CONTENT: usize = 5;
 const STRING_CONTENT_MULTILINE: usize = 6;
 const MAX_INDENT_DEPTH: usize = 256;
 
-/// Columns on the stack are deliberately bytes, whereas the measured column is
-/// a u32. This narrowing, and the implicit first indent in snapshots, match C.
+/// The scanner measures columns as u32 values but stores them as bytes on the
+/// stack. Both the narrowing conversion and the implicit first indent in
+/// snapshots match C.
 #[derive(Default)]
 pub(crate) struct Scanner {
     indent_length: u32,
@@ -24,7 +25,7 @@ fn is_elm_space(lexer: &dyn Lexer) -> bool {
     matches!(lexer.lookahead(), 0x20 | 0x0d | 0x0a)
 }
 
-/// Even a partial match advances the lexer. Only 2 denotes a complete `in`.
+/// Returns 2 only for a complete `in`. Even a partial match advances the lexer.
 fn check_for_in(lexer: &mut dyn Lexer, valid_symbols: &[bool]) -> u8 {
     if valid_symbols[VIRTUAL_END_SECTION] && lexer.lookahead() == i32::from(b'i') {
         lexer.advance(true);
@@ -89,9 +90,9 @@ fn advance_to_line_end(lexer: &mut dyn Lexer) {
     }
 }
 
-/// Look past a comment when its column would otherwise close a section. Unlike
-/// scan_block_comment, this path never marks the end and terminates on eof().
-/// The opening `{-` has already been consumed.
+/// Looks past a comment when its column would otherwise close a section. The
+/// lexer has already consumed the opening `{-`. Unlike scan_block_comment, this
+/// function never marks the end and stops at eof().
 fn advance_past_block_comment(lexer: &mut dyn Lexer) {
     let mut nesting = 1usize;
     while nesting > 0 && !lexer.eof() {
@@ -415,7 +416,7 @@ impl ExternalScanner for Scanner {
         }
         let runback_count = self.runback.len().min(u8::MAX as usize);
         let limit = buffer.len().min(SERIALIZATION_BUFFER_SIZE);
-        // The runtime supplies 1024 bytes; also handle smaller callers safely.
+        // The runtime supplies 1024 bytes. Also handle smaller buffers safely.
         if runback_count + 6 > limit {
             return 0;
         }
@@ -828,7 +829,8 @@ mod tests {
             assert_eq!(scanner.indents, [0, 4]);
             assert_eq!(scanner.indent_length, 4);
             assert_eq!(lexer.marks(), [0]);
-            // Only the first newline uses skip; looking past comments doesn't.
+            // Use skip only for the first newline, not when looking past
+            // comments.
             let skipped: Vec<_> = lexer
                 .calls
                 .borrow()

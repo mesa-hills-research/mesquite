@@ -1,4 +1,4 @@
-//! OCaml's shared external scanner, translated from `common/scanner.h`.
+//! A Rust translation of OCaml's shared external scanner in `common/scanner.h`.
 
 use tree_sitter_language::{ExternalScanner, Lexer, SERIALIZATION_BUFFER_SIZE};
 
@@ -10,9 +10,10 @@ const LINE_NUMBER_DIRECTIVE: usize = 4;
 const NULL_CHARACTER: usize = 5;
 const ERROR_SENTINEL: usize = 6;
 
-/// The logical delimiter length is separate from its retained allocation: C's
-/// deserialize overwrites only `length` BYTES of the int32_t array, then sets its
-/// CODE POINT count to `length`. The remaining bytes must survive even a clear.
+/// The scanner stores the logical delimiter length separately from its
+/// allocation. C's deserialize overwrites only `length` bytes of the int32_t
+/// array and then sets the number of code points to `length`. Even a clear must
+/// preserve the remaining bytes.
 #[derive(Default)]
 pub(crate) struct Scanner {
     in_string: bool,

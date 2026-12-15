@@ -332,8 +332,9 @@ pub(crate) fn ts_node__descendant_for_byte_range(
         let mut iterator = ts_node_iterate_children(&node);
         while let Some(child) = ts_node_child_iterator_next(&mut iterator) {
             let node_end = iterator.position.bytes;
-            // The child must touch the range's end and exceed its start, unless
-            // the child is empty, in which case touching the start is enough.
+            // The child must reach the end of the range and extend past the
+            // start. An empty child can touch the start instead of extending
+            // past it.
             if node_end < range_end {
                 continue;
             }
@@ -788,8 +789,9 @@ pub(crate) fn ts_node_edit(node: &mut Node<'_>, edit: &InputEdit) {
     };
 }
 
-/// Shared traversal for the named and anonymous field-name accessors. A field
-/// on a hidden ancestor is inherited unless a closer structural child overrides it.
+/// Looks up the field name for both the named and anonymous child accessors.
+/// A child inherits the field from a hidden ancestor unless a closer structural
+/// child overrides it.
 fn field_name_for_child(
     mut node: Node<'_>,
     mut child_index: u32,

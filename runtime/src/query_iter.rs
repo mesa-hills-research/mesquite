@@ -1,9 +1,10 @@
-//! Match and capture iteration, mirroring query.c.
+//! Iteration over matches and captures follows query.c.
 use super::*;
 use crate::node::{ts_node_end_byte, ts_node_end_point, ts_node_start_byte, ts_node_start_point};
 
-/// C lends out a pool buffer until the next cursor operation. The Rust execution
-/// interface returns an owned snapshot, restricted to C's u16 capture_count.
+/// Returns an owned snapshot with the capture count truncated to u16 as in C.
+/// The C interface lends the caller a pool buffer until the next cursor
+/// operation.
 fn match_for_state<'tree>(
     state: &mut QueryState,
     next_state_id: &mut u32,

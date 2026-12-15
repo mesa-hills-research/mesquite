@@ -1,13 +1,13 @@
-//! [`LanguageFn`]: how a grammar crate exports its grammar (`LANGUAGE`).
+//! Grammar crates export their grammars as [`LanguageFn`] constants such as `LANGUAGE`.
 
 use crate::LanguageTables;
 
-/// A grammar crate's grammar, the counterpart of tree-sitter-language's `LanguageFn`.
-/// Grammar crates export one as `LANGUAGE`, and the runtime makes a `Language` of it
-/// with `Language::new(LANGUAGE)` or `LANGUAGE.into()`.
+/// A wrapper around a safe Rust function that returns a grammar's tables. The
+/// grammar crate decodes the tables on first use. The equivalent `LanguageFn` in
+/// tree-sitter-language wraps a C function that returns a raw pointer.
 ///
-/// It wraps a safe function returning the grammar's tables (decoded on first use),
-/// where tree-sitter's wraps a C function returning a raw pointer.
+/// To convert a grammar crate's `LANGUAGE` constant to the runtime's `Language`,
+/// use `Language::new(LANGUAGE)` or `LANGUAGE.into()`.
 #[derive(Clone, Copy)]
 pub struct LanguageFn(fn() -> &'static LanguageTables);
 
@@ -17,13 +17,13 @@ impl LanguageFn {
         Self(f)
     }
 
-    /// The wrapped function.
+    /// Returns the wrapped function.
     #[must_use]
     pub const fn into_fn(self) -> fn() -> &'static LanguageTables {
         self.0
     }
 
-    /// The grammar's tables (calls the wrapped function).
+    /// Calls the wrapped function to get the grammar's tables.
     #[must_use]
     pub fn tables(self) -> &'static LanguageTables {
         (self.0)()

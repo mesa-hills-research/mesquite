@@ -1,4 +1,5 @@
-//! The Svelte external scanner, translated from `src/scanner.c` and `src/tag.h`.
+//! A Rust translation of Svelte's external scanner in `src/scanner.c` and
+//! `src/tag.h`.
 
 use tree_sitter_language::{ExternalScanner, Lexer, SERIALIZATION_BUFFER_SIZE};
 
@@ -269,8 +270,9 @@ fn advance(lexer: &mut dyn Lexer) {
 fn scan_tag_name(lexer: &mut dyn Lexer) -> Vec<u8> {
     let mut name = Vec::new();
     while is_alnum(lexer.lookahead()) || matches!(lexer.lookahead(), 0x2d | 0x3a | 0x2e) {
-        // Svelte's built-in HTML names must be lowercase. Unlike HTML, do not
-        // uppercase names: capitalized names identify custom Svelte components.
+        // Svelte requires lowercase names for built-in HTML tags. Don't convert
+        // them to uppercase as the HTML scanner does. Capitalized names
+        // identify custom Svelte components.
         name.push(lexer.lookahead() as u8);
         advance(lexer);
     }
@@ -726,8 +728,9 @@ impl ExternalScanner for Scanner {
     }
 
     fn serialize(&mut self, buffer: &mut [u8]) -> usize {
-        // Two native-endian u16 counts precede the tags: the stored count and
-        // the total count. Unstored tags are restored as End sentinels.
+        // Two u16 values in native byte order precede the tags. The stored
+        // count comes first and the total count second. Restore missing tags as
+        // End sentinels.
         let limit = buffer.len().min(SERIALIZATION_BUFFER_SIZE);
         if limit < 4 {
             return 0;
@@ -745,7 +748,7 @@ impl ExternalScanner for Scanner {
                 buffer[size] = tag.kind as u8;
                 buffer[size + 1] = name_length as u8;
                 size += 2;
-                // C uses strncpy: zero-fill after the first NUL, if any.
+                // Zero-fill after the first NUL, if any, as C's strncpy does.
                 let name = &tag.custom_tag_name[..name_length];
                 let copied = name.iter().position(|&c| c == 0).unwrap_or(name_length);
                 buffer[size..size + copied].copy_from_slice(&name[..copied]);

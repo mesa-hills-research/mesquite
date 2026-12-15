@@ -1,4 +1,4 @@
-//! The Dart external scanner, translated from `src/scanner.c`.
+//! A Rust translation of Dart's external scanner in `src/scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer};
 

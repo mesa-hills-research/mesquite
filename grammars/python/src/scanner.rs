@@ -1,9 +1,9 @@
-//! The Python external scanner, translated from `src/scanner.c`.
+//! A Rust translation of Python's external scanner in `src/scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer, SERIALIZATION_BUFFER_SIZE};
 
-// Indices in the grammar's external-token array. COMMENT (7) is only a sentinel
-// for the parser; this scanner does not inspect or return it.
+// Indices in the grammar's external token array. COMMENT (7) serves only as a
+// parser sentinel. The scanner neither checks nor returns it.
 const NEWLINE: usize = 0;
 const INDENT: usize = 1;
 const DEDENT: usize = 2;
@@ -108,8 +108,9 @@ impl ExternalScanner for Scanner {
         if valid_symbols[STRING_CONTENT] && !self.delimiters.is_empty() && !error_recovery_mode {
             let delimiter = *self.delimiters.last().unwrap();
             let end_char = delimiter.end_character();
-            // C's `advanced_once` is always false here: both paths after setting
-            // it in the interpolation-escape branch return immediately.
+            // C's `advanced_once` is always false here because both paths in
+            // the interpolation escape branch return immediately after setting
+            // it.
             let mut has_content = false;
             while lexer.lookahead() != 0 {
                 if (lexer.lookahead() == i32::from(b'{') || lexer.lookahead() == i32::from(b'}'))
@@ -372,9 +373,9 @@ impl ExternalScanner for Scanner {
         }
         let mut size = 2 + delimiter_count;
         for &indent in self.indents.iter().skip(1) {
-            // C only checks size < 1024, which can write one byte past the
-            // buffer with an odd delimiter count. Do not write a partial u16
-            // or overflow the supplied slice in that undefined-behavior case.
+            // C checks only size < 1024. With an odd delimiter count it can
+            // write one byte past the buffer. Avoid that undefined behavior by
+            // writing only complete u16 values that fit in the supplied slice.
             if size >= SERIALIZATION_BUFFER_SIZE || size + 2 > buffer.len() {
                 break;
             }
@@ -616,7 +617,8 @@ mod tests {
         assert!(!accepted);
         assert_eq!(lexer.position, 3);
 
-        // Raw escapes do not set has_content: the next quote can end the token.
+        // Raw escapes don't set has_content, so the next quote can end the
+        // token.
         for input in ["\\''", "\\\r\n'", "\\\n'", "\\\\'"] {
             let mut scanner = in_string("r'");
             let (accepted, lexer) = scan(&mut scanner, input, &[STRING_CONTENT]);

@@ -1,4 +1,4 @@
-//! Regression coverage for selecting the quiet/logged parse specialization.
+//! Checks when the parser selects the quiet or logging specialization.
 use super::*;
 use std::sync::{LazyLock, Mutex};
 

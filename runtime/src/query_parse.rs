@@ -1,4 +1,4 @@
-//! Recursive query-pattern parser, translated from query.c.
+//! The recursive query pattern parser from query.c.
 use super::*;
 use crate::language::{
     ts_language_field_id_for_name, ts_language_subtypes, ts_language_symbol_for_name,
@@ -88,7 +88,8 @@ pub(crate) fn ts_query__parse_string_literal(
     }
 }
 
-/// Predicates are arbitrary S-expressions; their semantics belong to the binding.
+/// Parses predicates as arbitrary S-expressions. The binding defines their
+/// semantics.
 pub(crate) fn ts_query__parse_predicate(
     query: &mut CompiledQuery,
     stream: &mut Stream<'_>,
@@ -165,8 +166,8 @@ pub(crate) fn ts_query__parse_predicate(
     QueryErrorCode::None
 }
 
-/// Each recursive call has its own quantifier buffer, combined into its caller's
-/// buffer only after that subpattern succeeds.
+/// Parses a pattern recursively. Each call has its own quantifier buffer and
+/// merges it into the caller's buffer only if the subpattern succeeds.
 pub(crate) fn ts_query__parse_pattern(
     query: &mut CompiledQuery,
     stream: &mut Stream<'_>,

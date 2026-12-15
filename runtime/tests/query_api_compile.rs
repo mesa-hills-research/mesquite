@@ -1,5 +1,5 @@
-//! Code written against tree-sitter's query API that must keep compiling: signatures,
-//! borrows and lifetimes. The one runnable test checks the thread-safety traits.
+//! Checks that signatures, borrows, and lifetimes from tree-sitter's query API
+//! still compile. The sole runnable test checks the thread-safety traits.
 #![allow(dead_code)]
 
 use tree_sitter::{
@@ -190,8 +190,9 @@ fn options_reborrow_after_last_use(query: &Query, root: Node<'_>, source: &[u8])
     let _: usize = calls;
 }
 
-// Concrete next() supplies an owned match for the official capture-loop idiom;
-// explicit streaming-trait callers can still borrow without cloning captures.
+// The inherent next() returns an owned match for the standard capture loop.
+// Calling the streaming trait explicitly borrows the match without cloning the
+// captures.
 fn borrowed_streaming_match(query: &Query, root: Node<'_>, source: &[u8]) {
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(query, root, source);

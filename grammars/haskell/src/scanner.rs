@@ -1,7 +1,9 @@
-//! Haskell external scanner: layout, newline lookahead, operators and extras.
+//! The Haskell external scanner handles layout, newline lookahead, operators,
+//! and extras.
 //!
-//! The order of the scanner's phases and lexer calls follows scanner.c. Transient
-//! lookahead is kept in the scanner for allocation reuse, but is not serialized.
+//! The scanner runs its phases and calls the lexer in the same order as
+//! scanner.c. It retains temporary lookahead to reuse the allocation but omits
+//! it from snapshots.
 
 use tree_sitter_language::{ExternalScanner, Lexer};
 #[path = "scanner_unicode.rs"]
@@ -9,7 +11,8 @@ mod unicode;
 use ContextSort::*;
 use unicode::*;
 
-// Like C's SEQ: each enum's first (default) variant means "continue".
+// As in C's SEQ, the first variant of each enum is the default and means
+// "continue".
 macro_rules! step {
     ($expr:expr) => {{
         let result = $expr;
@@ -413,7 +416,8 @@ impl Env<'_> {
         self.state.lookahead.contents.len() as u32
     }
     fn advance_over_abs(&mut self, abs: u32) {
-        // Use a bounded range even at EOF, where advance does not append.
+        // Keep the range bounded even at EOF because advance appends nothing
+        // there.
         for _ in self.lookahead_size()..=abs {
             self.advance();
         }
@@ -436,7 +440,7 @@ impl Env<'_> {
             self.advance_over_abs(abs - 1);
         }
     }
-    // C's "unsafe_peek": it never advances; missing lookahead is simply zero.
+    // As in C's unsafe_peek, never advance. Return zero for missing lookahead.
     fn cached_peek(&self, rel: u32) -> i32 {
         self.state
             .lookahead
@@ -1873,8 +1877,9 @@ impl ExternalScanner for Scanner {
     }
 
     fn serialize(&mut self, buffer: &mut [u8]) -> usize {
-        // C memcpy's Persist (u32 count, 16-byte Newline), then Context entries
-        // (u32 enum, u32 indent). All words are native endian; bools are bytes.
+        // C uses memcpy to copy Persist (a u32 count and a 16-byte Newline) and
+        // then the Context entries (a u32 enum and u32 indent). All words use
+        // native byte order. Each boolean takes one byte.
         let to_copy = 20 + self.contexts.len() * 8;
         if buffer.len() < 20 {
             return 0;
@@ -2034,7 +2039,8 @@ mod tests {
     #[test]
     fn snapshot_bytes_and_empty_reset() {
         let mut state = scanner();
-        // calloc creates Inactive; only empty deserialization selects Resume.
+        // calloc initializes the state to Inactive. Only deserializing an empty
+        // snapshot selects Resume.
         assert_eq!(state.newline.state, NewlineState::Inactive);
         state.contexts = vec![
             Context {

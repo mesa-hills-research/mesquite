@@ -1,5 +1,5 @@
-//! Code written against tree-sitter's Rust API that must keep compiling: signatures,
-//! borrows and lifetimes. The one runnable test checks the thread-safety traits.
+//! Checks that signatures, borrows, and lifetimes from tree-sitter's Rust API
+//! still compile. The sole runnable test checks the thread-safety traits.
 #![allow(dead_code)]
 
 use std::{cell::Cell, num::NonZeroU16, rc::Rc};

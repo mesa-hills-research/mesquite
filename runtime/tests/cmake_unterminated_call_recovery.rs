@@ -1,8 +1,8 @@
 //! CMake error recovery from a command call left open at the end of the input.
 //!
-//! The scanner's zero token is BRACKET_ARGUMENT_OPEN. Recovery can therefore
-//! emit bracket content without an opener, including at EOF, and these inputs
-//! parse to a top-level ERROR.
+//! The scanner's zero token is BRACKET_ARGUMENT_OPEN, so recovery can emit
+//! bracket content without an opener even at EOF. These inputs parse to a
+//! top-level ERROR.
 
 use std::ops::Range;
 use tree_sitter::{InputEdit, Language, ParseOptions, ParseState, Parser, Point};
@@ -136,9 +136,9 @@ fn assert_incremental_repair_and_undo(
         new_end_position: repair.old_end_position,
     };
 
-    // Reuse the edited tree, not just the parser. Repair removes the recovery
-    // token; undo must recreate it from the reset scanner state, including the
-    // zero-width token at EOF in the unterminated calls.
+    // Reuse the edited tree as well as the parser. Repair removes the recovery
+    // token. Undo must recreate it from the reset scanner state even when the
+    // token has zero width at EOF in an unterminated call.
     for _ in 0..2 {
         tree.edit(&repair);
         tree = parser.parse(&repaired_source, Some(&tree)).unwrap();
@@ -278,8 +278,8 @@ fn canceled_unterminated_calls_resume_with_empty_recovery_content() {
                 );
                 assert_eq!(progress_calls, 1);
 
-                // Do not reset: resume the outstanding parse, retaining its
-                // stack and scanner state. It must still produce real empty
+                // Resume the outstanding parse without resetting its stack or
+                // scanner state. The parser must still produce real empty
                 // content at EOF rather than insert a missing close delimiter.
                 let tree = parser.parse_with_options(&mut read, None, None).unwrap();
                 let root = tree.root_node();

@@ -1,4 +1,4 @@
-//! The PowerShell external scanner, translated from `src/scanner.c`.
+//! A Rust translation of PowerShell's external scanner in `src/scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer};
 
@@ -14,15 +14,16 @@ impl ExternalScanner for Scanner {
         }
 
         lexer.set_result_symbol(STATEMENT_TERMINATOR);
-        // This token has no characters: all advancement is only lookahead.
+        // The token has zero width. All advances are for lookahead only.
         lexer.mark_end();
 
         loop {
             match lexer.lookahead() {
                 // NUL (including EOF), '}', ';', ')', or newline.
                 0 | 0x7d | 0x3b | 0x29 | 0x0a => return true,
-                // iswspace in C's default locale. Newline returns above;
-                // notably, CR alone is skipped rather than ending a statement.
+                // Match iswspace in C's default locale. The scanner returns on
+                // a newline above but skips a lone CR instead of ending the
+                // statement.
                 0x09..=0x0d | 0x20 => lexer.advance(true),
                 _ => return false,
             }

@@ -1,4 +1,4 @@
-//! The R external scanner, translated from `src/scanner.c`.
+//! A Rust translation of R's external scanner in `src/scanner.c`.
 
 use std::ffi::c_char;
 use tree_sitter_language::{ExternalScanner, Lexer, SERIALIZATION_BUFFER_SIZE};
@@ -158,7 +158,8 @@ impl Scanner {
                 continue;
             }
             if lexer.lookahead() != i32::from(closing_quote) {
-                // Do not advance here: this character may begin another closer.
+                // Don't advance here because this character may start another
+                // closer.
                 any_content = true;
                 continue;
             }
@@ -176,7 +177,8 @@ impl Scanner {
     }
 
     fn scan_raw_string_close(&self, lexer: &mut dyn Lexer) -> bool {
-        // The content scanner already verified this sequence; do not recheck it.
+        // The content scanner already checked this sequence. Don't check it
+        // again.
         lexer.advance(false);
         for _ in 0..self.raw_string.hyphen_count {
             lexer.advance(false);

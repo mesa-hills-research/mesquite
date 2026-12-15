@@ -1,4 +1,4 @@
-//! The CMake external scanner, translated from `src/scanner.c`.
+//! A Rust translation of CMake's external scanner in `src/scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer};
 
@@ -10,15 +10,15 @@ const BRACKET_COMMENT_CONTENT: usize = 4;
 const BRACKET_COMMENT_CLOSE: usize = 5;
 const LINE_COMMENT: usize = 6;
 
-// C serializes the struct verbatim: a four-byte unsigned followed by a
-// four-byte TokenType enum, both native-endian, with no padding.
+// C serializes the struct verbatim. A four-byte unsigned integer precedes a
+// four-byte TokenType enum. Both use native byte order with no padding.
 const STATE_SIZE: usize = 8;
 
 /// The scanner's state (C's `payload`).
-// A new scanner starts zeroed, so its token is BRACKET_ARGUMENT_OPEN, which lets
-// error recovery emit content without a preceding opener. Upstream allocates
-// the state with `ts_malloc` and leaves it uninitialized, and since the state is
-// serialized whole, its incremental results can vary from run to run.
+// A new scanner starts at zero. Its initial token is BRACKET_ARGUMENT_OPEN, so
+// error recovery can emit content without a preceding opener. Upstream uses
+// `ts_malloc` and leaves the state uninitialized. Serializing that entire state
+// can make incremental results vary from run to run.
 #[derive(Default)]
 pub(crate) struct Scanner {
     level: u32,
@@ -175,9 +175,9 @@ impl ExternalScanner for Scanner {
             self.token = u32::from_ne_bytes(buffer[4..STATE_SIZE].try_into().unwrap());
         } else {
             // Empty or invalid snapshots reset both fields. Token zero is
-            // BRACKET_ARGUMENT_OPEN, allowing content during recovery even
-            // without an opening token. Upstream resets only `level`, so its
-            // results depend on what the parser scanned before.
+            // BRACKET_ARGUMENT_OPEN, so recovery can emit content without an
+            // opener. Upstream resets only `level` and its results depend on
+            // earlier scans.
             *self = Self::default();
         }
     }
@@ -207,10 +207,10 @@ mod tests {
 
     #[test]
     fn recovery_content_consumes_non_utf8_boms_and_embedded_nuls() {
-        // UTF-16/32 encodings of "m\n", passed to the runtime as UTF-8 bytes.
-        // Each FE/FF byte decodes to TS_DECODE_ERROR (-1). The zero bytes
-        // are actual NUL lookahead, not EOF. All must remain in one content
-        // token during recovery, both on creation and after an empty reset.
+        // Pass the UTF-16 and UTF-32 encodings of "m\n" to the runtime as UTF-8
+        // bytes. Each FE or FF byte decodes to TS_DECODE_ERROR (-1). Zero bytes
+        // are NUL lookahead, not EOF. Recovery must keep all of them in one
+        // content token on creation and after an empty reset.
         for input in [
             &b"\xfe\xff\0m\0\n"[..],
             &b"\xff\xfem\0\n\0"[..],
@@ -360,8 +360,9 @@ mod tests {
         for input in [
             "message(\"${var\twith\ttab}\")\n",
             "message(\"${var with space}\")\n",
-            // Reduced from CMake's Registry-query.cmake: recovery also
-            // consumes a second variable reference after the malformed one.
+            // This reduced case from CMake's Registry-query.cmake also checks
+            // that recovery consumes a second variable reference after the
+            // malformed one.
             "message(\"${CMAKE_ CURRENT_SOURCE_DIR}/${FILE_DIR}\")\n",
         ] {
             let start = input.find([' ', '\t']).unwrap();
@@ -449,10 +450,10 @@ mod tests {
         assert_eq!(scanner.serialize(&mut snapshot), STATE_SIZE);
         assert_eq!(snapshot, [0; STATE_SIZE]);
 
-        // Recovery enables every external symbol. C's zero token allows a
-        // content token even when there has not been an opening bracket.
-        // Embedded NULs remain content rather than being mistaken for EOF,
-        // including when recovery starts at a backslash immediately before one.
+        // Recovery enables every external symbol. C's zero token allows content
+        // even without an opening bracket. Embedded NULs count as content
+        // rather than EOF even if recovery starts at a backslash immediately
+        // before a NUL.
         for input in ["text\\\0\nmore", "", "text", "\\\0\nmore", "\0", "\0more"] {
             let mut lexer = TestLexer::new(input);
             assert!(scanner.scan(&mut lexer, &[true; 7]));
@@ -466,8 +467,8 @@ mod tests {
                 &(BRACKET_ARGUMENT_CONTENT as u32).to_ne_bytes()
             );
 
-            // Content changed the token; an empty snapshot must reset it so
-            // that the next scan can emit content again, even at EOF.
+            // Scanning content changed the token. An empty snapshot must reset
+            // it so the next scan can emit content again even at EOF.
             scanner.deserialize(&[]);
             assert_eq!(scanner.serialize(&mut snapshot), STATE_SIZE);
             assert_eq!(snapshot, [0; STATE_SIZE]);
@@ -529,9 +530,10 @@ mod tests {
 
     #[test]
     fn backslash_nul_recovery_consumes_and_marks_every_byte() {
-        // Reduced NullAfterBackslash.cmake: ordinary external lexing rejects
-        // the backslash, then recovery consumes the NUL and following line as
-        // bracket content. The prefix must not be included in scanner events.
+        // In this reduced case from NullAfterBackslash.cmake normal external
+        // lexing rejects the backslash. Recovery then consumes the NUL and the
+        // following line as bracket content. Scanner events must exclude the
+        // prefix.
         let input = "A(AAA\\\0\n(AAA\n";
         let start = input.find('\\').unwrap();
         let mut scanner = create();
@@ -561,14 +563,15 @@ mod tests {
 
     #[test]
     fn fresh_and_reset_scanners_emit_zero_width_content_at_eof() {
-        // Recovery after `a` starts at EOF; after `if(\n` it first skips the
-        // trailing newline. Both must emit empty content without mark_end.
+        // Recovery after `a` starts at EOF. After `if(\n` it first skips the
+        // trailing newline. Both cases must emit empty content without
+        // mark_end.
         for trailing in ["", "\n", "\r\n", " \t\n", " \t\r\n"] {
             let mut scanner = create();
             for reset in [false, true] {
                 if reset {
-                    // The previous scan changed token to CONTENT; resetting
-                    // must allow the zero-width recovery token again.
+                    // The previous scan set token to CONTENT. Resetting must
+                    // allow the zero-width recovery token again.
                     scanner.deserialize(&[]);
                 }
                 let mut lexer = TestLexer::new(trailing);

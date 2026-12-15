@@ -10,8 +10,9 @@ pub(crate) const STACK_VERSION_NONE: StackVersion = u32::MAX;
 pub(crate) const MAX_LINK_COUNT: usize = 8;
 pub(crate) const MAX_NODE_POOL_SIZE: usize = 50;
 pub(crate) const MAX_ITERATOR_COUNT: usize = 64;
-/// Stable slot index, never a pointer into a reallocating Vec. Live edges/heads
-/// retain a slot; it is recycled only after its explicit reference count is zero.
+/// A stable slot index rather than a pointer into a Vec that can reallocate.
+/// Live edges and heads retain the slot. The arena recycles it only when its
+/// explicit reference count reaches zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StackNodeId(pub usize);
 #[derive(Clone, Debug)]
@@ -20,16 +21,17 @@ pub(crate) struct StackLink {
     pub subtree: Subtree,
     pub is_pending: bool,
 }
-/// Almost all stack nodes have one predecessor. Keep that link in the arena
-/// slot, and allocate the remaining fixed-capacity slots only when paths merge.
-/// Link order and MAX_LINK_COUNT are unchanged from the C stack.
+/// A stack node's predecessor links. Almost all nodes have one predecessor,
+/// so the first link stays in the arena slot. The rest of the fixed-capacity
+/// storage is allocated only when paths merge. Link order and MAX_LINK_COUNT
+/// match the C stack.
 #[derive(Debug, Default)]
 pub(crate) struct StackLinks {
     first: Option<StackLink>,
     rest: Option<OverflowLinks>,
 }
 
-/// The links of a node after its first, allocated once paths merge into it.
+/// Storage for all but the first link of a node. A merge allocates it.
 type OverflowLinks = Box<[Option<StackLink>; MAX_LINK_COUNT - 1]>;
 
 /// How many emptied overflow link arrays the arena keeps.
@@ -88,10 +90,11 @@ pub(crate) struct StackArena {
     // inert scalar fields avoids zeroing the whole header during recycling.
     pub nodes: Vec<StackNode>,
     pub free: Vec<StackNodeId>,
-    /// Emptied overflow link arrays of released nodes. C keeps every node's links
-    /// inline. Here a merge that gives a node its second link takes an array from
-    /// these, so ambiguous inputs, which merge versions on most tokens, don't
-    /// allocate and free one each time. Vacant slots still hold none.
+    /// Empty overflow link arrays from released nodes. C stores every link
+    /// inline. Here a merge that adds a second link to a node reuses an array
+    /// from this pool. Ambiguous inputs merge versions on most tokens, so this
+    /// avoids allocating and freeing an array for each merge. Vacant slots
+    /// hold no arrays.
     pub spare_overflow_links: Vec<OverflowLinks>,
 }
 
@@ -133,9 +136,9 @@ pub(crate) struct Stack {
     pub iterators: Vec<StackIterator>,
     pub arena: StackArena,
     pub base_node: StackNodeId,
-    /// Emptied child arrays of earlier pops, for the next pops to fill. Most
-    /// reductions move their few children into the parent node and give the
-    /// array back, so a pop seldom allocates.
+    /// Empty child arrays available for the next pop. Most reductions move
+    /// their few children into the parent node and return the array, so a pop
+    /// rarely allocates.
     pub spare_subtree_arrays: Vec<Vec<Subtree>>,
 }
 
@@ -238,9 +241,9 @@ pub(crate) fn stack_node_release(
     node: StackNodeId,
     subtree_pool: &mut SubtreePool,
 ) {
-    // Preserve C's release order: links N-1 through 1, link 0's subtree,
-    // this node, then link 0's predecessor (the tail call). Shared nodes and
-    // unbranched paths need no worklist allocation at all.
+    // Match C's release order. Release links N-1 through 1, link 0's subtree,
+    // this node, and finally link 0's predecessor (the tail call). Shared nodes
+    // and unbranched paths need no worklist allocation.
     enum Release {
         Node(StackNodeId),
         Subtree(Subtree),
@@ -452,8 +455,8 @@ pub(crate) fn stack_node_add_link(
             && previous.position.bytes == other.position.bytes
             && previous.error_cost == other.error_cost
         {
-            // Read each edge after the preceding recursive merge, just as C
-            // does; merging can mutate nodes shared by both paths.
+            // As in C, read each edge after the preceding recursive merge
+            // because the merge can change nodes shared by both paths.
             let mut j = 0;
             while j < arena.node(link.node).link_count as usize {
                 let predecessor = arena.node(link.node).links[j]
@@ -558,12 +561,12 @@ pub(crate) fn stack__iter(
     let mut subtrees = stack.spare_subtree_arrays.pop().unwrap_or_default();
     if include_subtrees {
         // C reserves room for children plus a heap header in the same buffer.
-        // The Rust header is a separate allocation; only children go here.
+        // Rust allocates the header separately, so only children go here.
         subtrees.reserve(goal_subtree_count as usize);
     }
-    // Most reductions walk a single path. Keep that iterator local until a
-    // branch actually needs the breadth-first frontier; repeatedly indexing
-    // the frontier for each predecessor otherwise dominates this short walk.
+    // Most reductions follow a single path. Indexing the breadth-first
+    // frontier for each predecessor would dominate this short walk, so keep
+    // the iterator local until the path branches.
     let mut iterator = StackIterator {
         node: stack.heads[version as usize].node,
         subtrees,
@@ -724,7 +727,7 @@ pub(crate) fn ts_stack_set_last_external_token(
     version: StackVersion,
     token: Subtree,
 ) {
-    // The owned argument is the retained handle; callers keeping their token
+    // The stack takes ownership of the handle. Callers that keep their token
     // pass a clone. Retaining it again here would leak an extra reference.
     let old = std::mem::replace(
         &mut stack.heads[version as usize].last_external_token,
@@ -735,8 +738,8 @@ pub(crate) fn ts_stack_set_last_external_token(
     }
 }
 
-/// The single active head needs only its cost and error-baseline update during
-/// condensation, not the full version-comparison record.
+/// Returns the cost and updates the error baseline if the stack has just one
+/// head and it's active. Condensation then needs no full version comparison.
 #[inline]
 pub(crate) fn ts_stack_single_active_error_cost(stack: &mut Stack) -> Option<u32> {
     let [head] = stack.heads.as_mut_slice() else {
@@ -818,9 +821,9 @@ pub(crate) fn ts_stack_pop_count(
     )
 }
 
-/// The original version remains present until advance halts it after a merge.
-/// Error recovery and the parser's outer scheduling loop can still inspect its
-/// header in the meantime, even though its consumed links will never be popped.
+/// A snapshot of the original stack head. After a merge the original version
+/// remains until advance halts it. Error recovery and the parser's outer loop
+/// can still inspect its header even though its consumed links won't be popped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StackHeadSnapshot {
     state: StateId,
@@ -866,12 +869,13 @@ pub(crate) fn ts_stack_restore_head_snapshot(
     }
 }
 
-/// A unary committed reduction keeps the same stack slot. Transfer the child
-/// into the constructor, then replace its edge and recompute the cumulative
-/// header from the predecessor, without releasing and reallocating that slot.
-/// `build` must produce a non-null parent; it is not invoked if the path is
-/// shared, branching, inactive, or has an extra on top. Those cases still need
-/// the normal pop and push. No head metadata or predecessor references change.
+/// Reuses the same stack slot for a committed unary reduction. Passes the child
+/// to the constructor, replaces its edge, and recomputes the cumulative header
+/// from the predecessor without changing head metadata or predecessor references.
+///
+/// `build` must return a non-null parent. Shared, branching, or inactive paths
+/// and paths with an extra on top need the normal pop and push. This function
+/// skips `build` in those cases.
 #[inline]
 #[cfg(test)]
 pub(crate) fn ts_stack_reduce_unary(
@@ -884,8 +888,8 @@ pub(crate) fn ts_stack_reduce_unary(
     ts_stack_reduce_unary_for_version(stack, 0, build)
 }
 
-/// The owned prefix may belong to any active version. Other heads remain
-/// untouched; the caller handles fragile marking, version limits and merging.
+/// Reduces the owned prefix of any active version without changing other heads.
+/// The caller marks fragile nodes, enforces version limits, and handles merges.
 #[inline]
 pub(crate) fn ts_stack_reduce_unary_for_version(
     stack: &mut Stack,
@@ -953,11 +957,13 @@ fn stack_node_replace_subtree(
     link.is_pending = false;
 }
 
-/// Keep the last removed slot in a longer committed reduction, too. Its
-/// predecessor link already owns the reference needed by the replacement.
-/// Preflight the complete prefix before moving anything. Children and vacant
-/// slots retain pop-then-push order; a zero-child reduction still adds a slot.
-/// Like the unary variant, `build` must produce a non-null parent.
+/// Reuses the last removed slot in a longer committed reduction. Its predecessor
+/// link already owns the reference needed by the replacement. As in the unary
+/// case, `build` must return a non-null parent.
+///
+/// The reduction checks the entire prefix before moving anything. Children and
+/// vacant slots keep their usual pop-then-push order. A reduction with no
+/// children still adds a slot.
 #[cfg(test)]
 pub(crate) fn ts_stack_reduce_many(
     stack: &mut Stack,
@@ -970,8 +976,8 @@ pub(crate) fn ts_stack_reduce_many(
     ts_stack_reduce_many_for_version(stack, 0, count, build)
 }
 
-/// Version-aware counterpart of the unary replacement, with a complete
-/// ownership preflight before consuming any link in a longer prefix.
+/// Extends unary replacement to longer prefixes of the specified version.
+/// Checks ownership of the entire prefix before consuming any link.
 pub(crate) fn ts_stack_reduce_many_for_version(
     stack: &mut Stack,
     version: StackVersion,
@@ -1009,7 +1015,7 @@ pub(crate) fn ts_stack_reduce_many_for_version(
         loop {
             let data = stack.arena.node_mut(node);
             if node == slot {
-                // The last slot keeps its link, for the parent.
+                // The last slot keeps its link for the parent.
                 let link = data.links.first.as_mut().expect("initialized stack link");
                 let child = std::mem::take(&mut link.subtree);
                 if !child.is_null() {
@@ -1050,18 +1056,18 @@ pub(crate) fn ts_stack_reduce_many_for_version(
 
 // Retain the separate owned pop as a test reference for fused replacements.
 #[cfg(test)]
-/// Fuse a single-path pop with removal of its original version. The caller must
-/// be committed to replacing that version (no alternative reduction/shift).
-/// Refuse shared or branching prefixes without changing anything, so the full
-/// graph traversal can handle them with its usual ordering and limits.
+/// Combines a single-path pop with removal of the original version. The caller
+/// must be committed to replacing that version without an alternative reduction
+/// or shift. Shared or branching prefixes stay unchanged so the full graph
+/// traversal can handle them with its usual ordering and limits.
 #[inline]
 pub(crate) fn ts_stack_pop_count_in_place(stack: &mut Stack, count: u32) -> Option<Vec<Subtree>> {
     if stack.heads.len() != 1 || stack.heads[0].status != StackStatus::Active {
         return None;
     }
-    // A one-child reduction with no leading extras can transfer its edge
-    // immediately: there is no prefix to preflight or child order to reverse.
-    // Keep this small path inlineable independently of the two-pass traversal.
+    // A one-child reduction without leading extras needs neither a prefix
+    // check nor a reversal of child order, so it can transfer the edge now.
+    // Keep this path small enough to inline apart from the two-pass traversal.
     if count == 1 {
         let top = stack.heads[0].node;
         let data = stack.arena.node(top);
@@ -1379,8 +1385,8 @@ pub(crate) fn ts_stack_merge(
     }
 }
 
-/// Merge links in C's order, leaving disposal of the source head to the caller.
-/// A committed replacement must retain that version for advance's halt path.
+/// Merges links in C's order. The caller disposes of the source head. A
+/// committed replacement must retain that version until advance halts it.
 pub(crate) fn ts_stack_merge_contents(
     stack: &mut Stack,
     pool: &mut SubtreePool,
@@ -1733,8 +1739,9 @@ mod version_tests {
                 let build = |children: Children, state| {
                     assert_eq!(state, 3);
                     assert_eq!(children.len(), usize::from(child_kind != 0));
-                    // Deliberately different summaries: the replacement must
-                    // use predecessor + parent, not preserve the child's totals.
+                    // Use different summaries to check that the replacement
+                    // adds the predecessor's and parent's totals instead of
+                    // keeping the child's totals.
                     (
                         SubtreeHeapData {
                             size: Length {
@@ -1825,8 +1832,8 @@ mod version_tests {
                         let (parent, state) = build(children.into(), ts_stack_state(&stack, 0));
                         ts_stack_push(&mut stack, &mut pool, 0, parent, false, state);
                     }
-                    // Vacant slots retain inert scalar values for reuse; only
-                    // live nodes and ownership are part of the stack snapshot.
+                    // Vacant slots retain unused scalar values for reuse.
+                    // Only live nodes and ownership belong in the snapshot.
                     for node in &mut stack.arena.nodes {
                         if node.ref_count == 0 {
                             assert!(node.links.first.is_none() && node.links.rest.is_none());
@@ -2679,7 +2686,7 @@ mod tests {
         assert_eq!(arena.node(merged).link_count, 2);
         assert!(arena.node(merged).links.rest.is_some());
         stack_node_release(&mut arena, merged, &mut pool);
-        // The vacant slot holds no links; its array waits for the next merge.
+        // The vacant slot has no links. The next merge can reuse its array.
         assert!(arena.nodes[merged.0].links.rest.is_none());
         assert_eq!(arena.spare_overflow_links.len(), 1);
         stack_node_retain(&mut arena, p);

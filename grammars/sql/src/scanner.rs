@@ -1,4 +1,4 @@
-//! The SQL external scanner, translated from `src/scanner.c`.
+//! A Rust translation of SQL's external scanner in `src/scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer, SERIALIZATION_BUFFER_SIZE};
 
@@ -6,7 +6,8 @@ const DOLLAR_QUOTED_STRING_START_TAG: usize = 0;
 const DOLLAR_QUOTED_STRING_END_TAG: usize = 1;
 const DOLLAR_QUOTED_STRING: usize = 2;
 
-/// The C scanner stores a nullable, NUL-terminated byte string, not UTF-8.
+/// A scanner for dollar-quoted strings. C stores the start tag as a nullable,
+/// NUL-terminated byte string rather than UTF-8.
 #[derive(Default)]
 pub(crate) struct Scanner {
     start_tag: Option<Vec<u8>>,
@@ -23,8 +24,8 @@ fn skip_whitespace(lexer: &mut dyn Lexer) {
     }
 }
 
-/// The portion used by C's `strcmp` and `strlen`. Narrowing a code point to
-/// `char` can introduce an embedded NUL, even for a non-NUL input character.
+/// Returns the bytes C's `strcmp` and `strlen` use. Narrowing a non-NUL code
+/// point to `char` can introduce an embedded NUL.
 fn c_string_content(bytes: &[u8]) -> &[u8] {
     &bytes[..bytes
         .iter()
@@ -123,8 +124,8 @@ impl ExternalScanner for Scanner {
         };
         let contents = c_string_content(start_tag);
         let tag_length = contents.len() + 1;
-        // C rejects equality with the 1024-byte limit too. The slice-length
-        // guard additionally handles callers providing a smaller buffer safely.
+        // C rejects tags that reach the 1024-byte limit. Check the slice length
+        // too in case the caller supplied a smaller buffer.
         if tag_length >= SERIALIZATION_BUFFER_SIZE || tag_length > buffer.len() {
             return 0;
         }

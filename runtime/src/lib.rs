@@ -1,11 +1,12 @@
 //! A safe Rust port of the tree-sitter 0.25.10 runtime.
 //!
-//! Most modules mirror the C source file of the same name (`parser.c` is `parser`)
-//! and keep C's function names (`ts_parser_parse`), so the two read side by side.
-//! `api` and `query_api` implement tree-sitter's Rust binding on top of them.
+//! Most modules follow the C source files of the same name (`parser.c` becomes
+//! `parser`) and keep the C function names (`ts_parser_parse`). This makes it
+//! easy to compare the implementations side by side. `api` and `query_api`
+//! implement tree-sitter's Rust binding on top of these modules.
 #![forbid(unsafe_code)]
-// The port keeps C functions that the Rust API doesn't call, such as the
-// `*_delete` functions and the logging and DOT-graph output.
+// Keep the C functions even if the Rust API doesn't call them. Examples include
+// the `*_delete` functions, logging, and DOT graph output.
 #![allow(dead_code, unused_imports, unused_variables, unused_macros)]
 // Preserve C private/public helper distinctions (e.g. __child versus _child).
 #![allow(non_snake_case)]

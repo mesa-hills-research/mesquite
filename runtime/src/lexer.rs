@@ -45,8 +45,8 @@ pub(crate) struct LexerState {
     pub included_ranges: Vec<Range>,
     pub encoding: InputEncoding,
     pub current_included_range_index: u32,
-    // End of the current nonempty range, or zero at EOF. Avoid looking up the
-    // range in its Vec on every character; refresh only on jumps and reads.
+    // The end of the current nonempty range or zero at EOF. Refresh it only on
+    // jumps and reads to avoid a Vec lookup for every character.
     current_range_end: u32,
     pub chunk_start: u32,
     pub chunk_size: u32,
@@ -58,8 +58,8 @@ pub(crate) struct LexerState {
     // Advances that could not move (at the end of the input) since the token began.
     advances_at_eof: u32,
 }
-/// The generated lexers see this transient adapter. No client callback or chunk
-/// reference is ever stored in the persistent parser.
+/// A temporary adapter for generated lexers. The parser keeps no references to
+/// client callbacks or chunks between calls.
 pub(crate) struct Lexer<'a> {
     pub state: &'a mut LexerState,
     pub input: &'a mut dyn Input,
@@ -222,8 +222,8 @@ fn decode_lookahead(encoding: InputEncoding, chunk: &[u8]) -> (u32, i32) {
 #[cold]
 #[inline(never)]
 fn finish_lookahead_error(lexer: &mut Lexer<'_>, size: u32) {
-    // Retry every decoding error near a chunk boundary, not just incomplete
-    // sequences: the read callback may supply more bytes at this position.
+    // The read callback may supply more bytes at this position, so retry every
+    // decoding error near a chunk boundary, not just incomplete sequences.
     if size < 4 {
         ts_lexer__get_chunk(lexer);
         (lexer.state.lookahead_size, lexer.state.lookahead) = decode_lookahead(
@@ -326,8 +326,8 @@ pub(crate) fn ts_lexer__do_advance(lexer: &mut Lexer<'_>, skip: bool) {
     finish_advance(lexer, skip);
 }
 
-// Multibyte characters and initial zero-width lookahead take the
-// general position update; the ordinary byte path does not need those tests.
+// Multibyte characters and the initial zero-width lookahead use the general
+// position update. Ordinary bytes don't need those checks.
 #[inline(never)]
 fn advance_complex(lexer: &mut Lexer<'_>, skip: bool) {
     let state = &mut *lexer.state;
@@ -430,14 +430,14 @@ pub(crate) fn ts_lexer__advance(lexer: &mut Lexer<'_>, skip: bool) {
     }
 }
 
-/// How many times a lex function or an external scanner may advance at the end of the
-/// input while lexing one token. Advancing there does not move, so a loop that keeps
-/// advancing never ends: the C library hangs on such scanner bugs. Working scanners
-/// advance there a handful of times at most (five in Odin's).
+/// The limit on advances at the end of the input while a lex function or
+/// external scanner reads one token. Advancing there doesn't change the
+/// position. A scanner that keeps trying hangs the C library. Working scanners
+/// try at most a handful of times (five in Odin).
 pub(crate) const MAX_ADVANCES_AT_EOF: u32 = 1 << 20;
 
-/// The panic payload with which the lexer leaves a lex function or scanner that keeps
-/// advancing at the end of the input. The parser catches it and returns no tree.
+/// The panic payload for a lex function or scanner that keeps advancing at the
+/// end of the input. The parser catches it and returns no tree.
 pub(crate) struct LexerStalled;
 
 #[cold]
@@ -449,7 +449,8 @@ fn advance_at_eof(state: &mut LexerState) {
     }
 }
 
-// resume_unwind skips the panic hook: the parse ends quietly, like a cancellation.
+// resume_unwind skips the panic hook, so the parse ends quietly like a
+// cancellation.
 #[cfg(panic = "unwind")]
 fn stalled() -> ! {
     std::panic::resume_unwind(Box::new(LexerStalled))
@@ -463,8 +464,8 @@ fn stalled() -> ! {
     )
 }
 
-// Do not rejoin the hot path after logging: making the complete logged advance
-// out of line also avoids saving registers for the logger on every character.
+// Keep the entire logged advance out of the hot path. Rejoining it after
+// logging would require saving registers for the logger on every character.
 #[cold]
 #[inline(never)]
 fn advance_with_logging(lexer: &mut Lexer<'_>, skip: bool) {
@@ -854,7 +855,7 @@ mod tests {
         assert_eq!(lexer.state.current_position, position(10, 0, 10));
         assert_eq!(lexer.state.token_start_position, position(10, 0, 10));
         assert_eq!(lexer.lookahead(), '\n' as i32);
-        // Reset compares bytes alone, retaining lookahead, point and column.
+        // Reset compares bytes alone, retaining lookahead, point, and column.
         ts_lexer_reset(lexer.state, position(10, 99, 99));
         assert_eq!(lexer.state.current_position, position(10, 0, 10));
         assert_eq!(lexer.get_column(), 3);

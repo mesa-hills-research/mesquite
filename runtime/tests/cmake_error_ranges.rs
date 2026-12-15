@@ -119,8 +119,8 @@ fn assert_tree_range(tree: &Tree, source: &str, identifier_end: usize, eof: Poin
         assert_eq!(identifier.child_count(), 0);
     }
 
-    // The content leaf, not just its ancestors, must include the trailing
-    // newline. Previously the ERROR ended before it or split into two nodes.
+    // The trailing newline must be part of the content leaf as well as its
+    // ancestors.
     let content = error.child(content_index).unwrap();
     assert_eq!(content.kind(), "bracket_argument_content");
     assert_eq!(content.kind_id(), 37);
@@ -138,10 +138,10 @@ fn assert_tree_range(tree: &Tree, source: &str, identifier_end: usize, eof: Poin
         &source[identifier_end..]
     );
 
-    // Range-based navigation must also include the content's first and last
-    // bytes. In particular, the final newline must resolve to the content leaf,
-    // not merely the source_file whose extent already reached EOF before the
-    // scanner fix. Repeat these lookups on every incrementally edited tree.
+    // Range lookups must include the first and last bytes of the content. The
+    // final newline must resolve to the content leaf. Finding only the
+    // source_file isn't enough because it reached EOF even before the scanner
+    // fix. Repeat the lookups on every incrementally edited tree.
     for byte in [identifier_end, source.len() - 1] {
         assert_eq!(root.first_child_for_byte(byte), Some(error));
         assert_eq!(error.first_child_for_byte(byte), Some(content));

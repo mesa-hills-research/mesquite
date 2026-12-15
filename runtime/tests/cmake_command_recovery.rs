@@ -28,9 +28,9 @@ fn malformed_variable_references_recover_as_top_level_errors() {
                     assert!(!tree.root_node().has_error());
                 }
 
-                // These short recoveries do not reach C's progress checkpoint.
-                // Count callbacks as well as checking the resulting error tree:
-                // a different recovery path can produce the same node shape.
+                // These short recoveries stop before C's progress checkpoint.
+                // Different recovery paths can produce the same node shape, so
+                // count callbacks as well as checking the error tree.
                 let mut progress_calls = 0;
                 let mut progress = |_: &ParseState| {
                     progress_calls += 1;
@@ -67,9 +67,9 @@ fn malformed_variable_references_recover_as_top_level_errors() {
                 assert_eq!(error.named_child_count(), named_child_count);
                 assert_eq!(error.child(0).unwrap().kind(), "identifier");
 
-                // No opening bracket exists in the input. C's zero scanner state
-                // nevertheless allows this content token during error recovery,
-                // absorbing the command's closing punctuation and final newline.
+                // C's zero scanner state allows this content token during error
+                // recovery even without an opening bracket. The token includes
+                // the command's closing punctuation and final newline.
                 let content = error.child(child_count - 1).unwrap();
                 assert_eq!(content.kind(), "bracket_argument_content");
                 assert_eq!(content.byte_range(), content_start..source.len());
@@ -189,10 +189,11 @@ fn repairing_and_restoring_variable_references_restores_top_level_errors() {
         let expected_sexp = tree.root_node().to_sexp();
         assert!(tree.root_node().child(0).unwrap().is_error());
 
-        // Unlike a fresh parse or parser reuse without an old tree, incremental
-        // repair can reuse earlier reductions. Change the input length too:
-        // restoring the error must recreate the recovery token at its original
-        // byte/point range, not keep the repaired command or a stale snapshot.
+        // Incremental repair can reuse earlier reductions. A fresh parse or
+        // parser reuse without an old tree cannot. Change the input length too.
+        // Restoring the error must recreate the recovery token at its original
+        // byte and point range instead of keeping the repaired command or a
+        // stale snapshot.
         let start = source.find("${").unwrap() + 2;
         let (end, replacement) = match source.find('}') {
             Some(end) => (end, "value"),

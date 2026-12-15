@@ -1,9 +1,10 @@
 # Speed
 
-Parse time of Mesquite relative to C tree-sitter 0.25.10 with the same grammar versions
-(below 1 is faster). C's speed depends on the compiler that builds it, so each column
-names one. The geometric mean over the 58 grammars is 0.71 against C built with GCC 13.4,
-0.72 against Clang 21.1 and 0.53 against GCC 15.2.
+The table shows Mesquite's parse time divided by the parse time of C tree-sitter
+0.25.10 with the same grammar versions. A ratio below 1 means Mesquite was faster.
+
+The C compiler affects parse time. Across all 58 grammars the geometric mean of the
+ratios was 0.71 with GCC 13.4, 0.72 with Clang 21.1, and 0.53 with GCC 15.2.
 
 | Grammar | Inputs | GCC 15.2 | GCC 13.4 | Clang 21.1 |
 |---|---|---:|---:|---:|
@@ -67,57 +68,68 @@ names one. The geometric mean over the 58 grammars is 0.71 against C built with 
 | `zig` | 300 files, 5.2 MB | 0.69 | 0.69 | 0.69 |
 | `c` (Linux kernel) | 300 files, 5.7 MB | 0.33 | 0.62 | 0.68 |
 
-Mesquite is faster than all three builds of C on 57 grammars. On Markdown's inline
-grammar it takes 1.09 times as long as C built with GCC 13.4, and 1.06 times Clang's.
+Mesquite was faster than all three C builds on 57 grammars. On Markdown's inline
+grammar it took 1.09 times as long as the GCC 13.4 build and 1.06 times as long as
+the Clang 21.1 build.
 
 ## Method
 
-The machine is an AMD Ryzen 7 9800X3D (8 cores, 96 MB of L3 cache) with Ubuntu 26.04 and
-Linux 7.0, running nothing else, with each process pinned to its own core. Both libraries
-are built with Cargo's release profile (`opt-level = 3`, no LTO) and Rust 1.97.1. The C
-library and grammars are compiled the way their crates compile them, at `-O3` with
-assertions on, by GCC 15.2 (Ubuntu's default), GCC 13.4 or Clang 21.1. With `-DNDEBUG`,
-GCC 15.2's build takes 0.98 times as long.
+The benchmarks ran on an AMD Ryzen 7 9800X3D (8 cores, 96 MB of L3 cache) with Ubuntu
+26.04 and Linux 7.0. Each process ran on its own core with no other workloads on the
+machine.
 
-Each grammar has up to 300 files, picked by a hash of the path, from its test corpus and
-from real projects in its language at fixed commits. The kernel row takes 300 files of the
-Linux 6.17 sources, and the JSDoc inputs are doc comments from JavaScript and TypeScript
-files.
+Both libraries used Rust 1.97.1 and Cargo's release profile (`opt-level = 3`, no LTO).
+The C library and grammars used their crates' usual settings (`-O3` with assertions
+enabled). The three C builds used GCC 15.2 (Ubuntu's default), GCC 13.4, and Clang 21.1.
+With `-DNDEBUG` the GCC 15.2 build took 0.98 times as long to parse as it did with
+assertions enabled.
 
-Only parsing is timed, with a fresh parser per file. Each round parses every file five
-times with each library, in a random order of the libraries, from a fresh copy of each
-binary. A grammar's ratio is the median over 20 rounds of Mesquite's time over C's, each
-file counting its mean parse time. The overall figure is the median over rounds of the
-geometric mean of the 58 ratios, without the kernel row. Its 95% interval is within 0.003
-of it, and C timed against a copy of itself gives 1.00.
+Each grammar had up to 300 input files from its test corpus and from real projects in
+that language at fixed commits. The benchmark selected files by hashing their paths.
+The kernel row used 300 source files from Linux 6.17. The JSDoc inputs were doc
+comments from JavaScript and TypeScript files.
+
+Each round used a fresh copy of each binary and ran the libraries in random order.
+Each library parsed every file five times with a fresh parser per file. Only parsing
+was timed.
+
+The benchmark used the mean parse time for each file. The table shows the median
+ratio of Mesquite's time to C's over 20 rounds for each grammar. The overall result
+is the median of the 20 per-round geometric means across all 58 grammars, excluding
+the kernel row. The 95% interval lies within 0.003 of that result. Comparing C with a
+copy of itself gave a ratio of 1.00.
 
 ## Memory and startup
 
-The large grammar tables are read in place from the binary, as C reads its static arrays,
-so using a grammar for the first time decodes only its small tables. The extra time of a
-grammar's first parse over its second is at most 0.10 ms for every grammar, with a median
-of 0.04 ms. In C it is at most 0.06 ms, with a median of 0.03 ms.
+Mesquite reads large grammar tables in place from the binary, just as C reads static
+arrays. On first use it decodes only the small tables. Across all grammars the first
+parse took at most 0.10 ms longer than the second (median 0.04 ms). For C the maximum
+was 0.06 ms and the median was 0.03 ms.
 
-A process that parses one small file with each of the 58 grammars peaks at 55 MB with
-Mesquite and at 48 to 66 MB with C, depending on its compiler. Nearly all of it is the
-pages of the binary that the parses read, and anonymous memory is 1.4 MB with Mesquite and
-0.6 MB with C. With one grammar (JSON) both use 4 to 5 MB.
+A process that parsed one small file with each of the 58 grammars used 55 MB at peak
+with Mesquite. With C it used 48 to 66 MB depending on the compiler. Nearly all of
+that memory consisted of pages read from the binary. Anonymous memory accounted for
+1.4 MB with Mesquite and 0.6 MB with C. With a single grammar (JSON) both libraries
+used 4 to 5 MB.
 
-A parsed tree takes 1.0 to 1.2 times the memory of C's. For example, a 1.8 MB JSON file
-makes a tree of 30 MB with Mesquite and 25 MB with C, and a 1.7 MB C file one of 133 MB
-and 115 MB.
+A Mesquite tree used 1.0 to 1.2 times as much memory as a C tree. For example:
+
+| Input | Mesquite | C |
+|---|---:|---:|
+| 1.8 MB JSON file | 30 MB | 25 MB |
+| 1.7 MB C file | 133 MB | 115 MB |
 
 ## Binary size
 
-The parse tables of a grammar's large states are stored without their zeros, about four
-in five of their entries, where C keeps them as dense arrays. A binary that links all 58
-grammars is 60 MB with Mesquite and 118 MB with C, stripped. Reading the compact tables
-costs about 2% of parse time against dense ones.
+C stores the parse tables for large states as dense arrays. About four in five entries
+are zero. Mesquite omits those entries at a cost of about 2% in parse time compared
+with dense tables. After stripping, a binary linked with all 58 grammars was 60 MB
+with Mesquite and 118 MB with C.
 
 ## Reparsing after an append
 
-Text appended at the end of a file, as an editor or a stream adds it, is parsed again
-from the old tree. The time this takes grows with the file for both libraries.
+When an editor or a stream appends text to a file, both libraries use the old tree to
+reparse the file. Reparse time increases with file size in both libraries.
 
 | Input | C, GCC 15.2 | C, GCC 13.4 | C, Clang 21.1 | Mesquite |
 |---|---:|---:|---:|---:|
@@ -128,9 +140,10 @@ from the old tree. The time this takes grows with the file for both libraries.
 | JSON, 100 KB | 0.75 ms | 0.77 ms | 0.43 ms | 0.35 ms |
 | JSON, 400 KB | 3.08 ms | 3.09 ms | 1.83 ms | 1.53 ms |
 
-Each time is the mean of 750 reparses after 4-byte appends to generated code (one
-assignment per line, or an array of small objects), each including the edit and freeing
-the old tree, the median of 12 processes per library, on the machine above.
+Each process timed 750 reparses of generated code on the machine described above.
+Each reparse followed a 4-byte append to Python assignments (one per line) or a JSON
+array of small objects. The timings include the edit and the time to free the old tree.
+The table shows the median of the mean times from 12 processes per library.
 
 ## Comparing on your own files
 
@@ -168,8 +181,9 @@ fn main() {
 }
 ```
 
-Build it with `cargo build --release` (the C side needs a C compiler) and pass it the
-files to parse. Pin it to one core (`taskset -c 2 ...`) and run it a few times for
-steady numbers. C's time depends on the compiler that builds it (see the table above), and
-`CC=clang cargo build --release` builds the C side with another one. Other grammars work
-the same way, with the crates and constants listed in [grammars.md](grammars.md).
+Build the program with `cargo build --release` and pass it the files to parse. The C
+library requires a C compiler. To get consistent timings, pin the program to one core
+(`taskset -c 2 ...`) and run it a few times.
+
+To try Clang, run `CC=clang cargo build --release`. To compare other grammars, use
+the crates and constants listed in [grammars.md](grammars.md).

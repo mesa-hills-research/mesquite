@@ -1,8 +1,8 @@
-//! The Rust grammar's external scanner, translated from `scanner.c`.
+//! A translation of the Rust grammar's external scanner in `scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer};
 
-// These indices are the order of TokenType in the C scanner.
+// These indices follow the order of TokenType in the C scanner.
 const STRING_CONTENT: usize = 0;
 const STRING_CLOSE: usize = 1;
 const RAW_STRING_LITERAL_START: usize = 2;
@@ -184,7 +184,7 @@ fn process_line_doc_content(lexer: &mut dyn Lexer) -> bool {
             return true;
         }
         if lexer.lookahead() == i32::from(b'\n') {
-            // Keep the newline for markdown injections.
+            // Keep the newline for Markdown injections.
             lexer.advance(false);
             return true;
         }
@@ -560,7 +560,8 @@ mod tests {
         assert!(accepted);
         assert_eq!(lexer.token(), "\"##");
         assert_eq!(lexer.end, None);
-        // Closing is blind consumption: content scanning already checked it.
+        // The content scanner already checked the closing delimiter, so consume
+        // it without another check.
         let (accepted, lexer) = scan(&mut scanner, "\"xy", &[RAW_STRING_LITERAL_END]);
         assert!(accepted);
         assert_eq!(lexer.token(), "\"xy");

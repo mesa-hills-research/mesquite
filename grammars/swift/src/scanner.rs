@@ -1,9 +1,10 @@
-//! Swift's external scanner, translated from `src/scanner.c`.
+//! A Rust translation of Swift's external scanner in `src/scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer};
 
-/// `lookahead` cannot change until `advance`. Keep it across helper calls so
-/// inspecting the same position does not repeatedly dispatch through `dyn Lexer`.
+/// A lexer that caches `lookahead` across helper calls. The value can't change
+/// until `advance`, so repeated checks at one position need only one call
+/// through `dyn Lexer`.
 struct ScanLexer<'a> {
     lexer: &'a mut dyn Lexer,
     lookahead: i32,
@@ -222,9 +223,10 @@ fn should_treat_as_wspace(character: i32) -> bool {
     is_space(character) || character == ';' as i32
 }
 
-// 0: not an operator; 1: ordinary head/continuation; 2: dot; 3: slash/star.
-// Bit zero is also exactly the C OPERATOR_SYMBOLS terminator class. Dot and
-// slash/star need separate continuation rules for custom operators.
+// Class 0 means the character isn't an operator. Class 1 covers ordinary
+// operator starts and continuations, 2 covers dots, and 3 covers slashes and
+// stars. Custom operators need separate continuation rules for classes 2 and 3.
+// Bit zero matches C's OPERATOR_SYMBOLS terminator class exactly.
 const ASCII_OPERATORS: [u8; 128] = {
     let mut classes = [0; 128];
     let normal = b"=-+!%<>&|^?~";
@@ -290,7 +292,8 @@ fn is_legal_non_ascii_operator(is_first_char: bool, cur_char: i32) -> bool {
     }
 }
 
-/// Whether the switch (including its intentional fallthroughs) accepts a terminator.
+/// Returns whether the C switch accepts the terminator, including cases that
+/// deliberately fall through.
 fn legal_terminator(character: i32, illegal: IllegalTerminatorGroup) -> bool {
     let operator_symbol =
         (0..128).contains(&character) && ASCII_OPERATORS[character as usize] & 1 != 0;
@@ -341,10 +344,10 @@ fn eat_keyword(lexer: &mut ScanLexer<'_>, valid: &[bool; 34], mark_end: bool) ->
     Some(token)
 }
 
-// The six disjoint keyword heads can reject disabled tokens before entering
-// the matching loop. Byte indices avoid materializing an optional token merely
-// to load a flag. Zero means no keyword (BlockComment is never a keyword).
-// All other lowercase heads except `a` have no candidates.
+// Six keywords have unique first letters. Reject disabled tokens before the
+// matching loop. Index flags by byte to avoid constructing an optional token.
+// Zero can mean no keyword because BlockComment is never a keyword. Of the
+// remaining lowercase letters, only `a` can start a candidate.
 const KEYWORD_HEADS: [u8; 26] = {
     let mut heads = [0; 26];
     heads[(b'c' - b'a') as usize] = CatchKeyword as u8;
@@ -374,8 +377,8 @@ fn eat_operators(
     }
     if prior_char == 0 && (0x61..=0x7a).contains(&lexer.lookahead()) {
         if lexer.lookahead() == 0x61 {
-            // These four flags are contiguous in the grammar; the word-sized
-            // test avoids four dependent branches before trying the `as` family.
+            // The grammar puts these four flags together. Test them as one word
+            // to avoid four dependent branches before trying the `as` family.
             let enabled = u32::from_ne_bytes([
                 u8::from(valid[AsKeyword as usize]),
                 u8::from(valid[AsQuest as usize]),
@@ -451,9 +454,9 @@ fn eat_operator_candidates(
     } else {
         prior_char
     };
-    // Every non-keyword fixed operator has at most two characters. At each
-    // position there is at most one completion and one longer candidate; the
-    // C candidate array can therefore be represented by these two options.
+    // Each fixed operator other than a keyword has at most two characters. At
+    // each position there's at most one complete match and one longer
+    // candidate. Two options can replace C's candidate array.
     let (single, double, second) = match first {
         0x2d => (Some(MinusThenWs), Some(ArrowOperator), 0x3e),
         0x2e => (Some(DotOperator), None, 0),
@@ -476,9 +479,9 @@ fn eat_operator_candidates(
     let mut full_match = None;
     let mut last = first;
     let mut length = 1;
-    // Reserved operators are ASCII and at most three bytes. Keep the scanned
-    // prefix in one word instead of updating all 31 reserved candidates on
-    // every character. Non-ASCII or longer runs cannot be reserved.
+    // Reserved operators contain at most three ASCII bytes. Store the scanned
+    // prefix in one word instead of updating all 31 reserved candidates on each
+    // character. Longer runs and non-ASCII runs can't be reserved.
     let mut packed = if (0..128).contains(&first) {
         first as u32
     } else {
@@ -618,7 +621,8 @@ fn eat_as_operator(lexer: &mut ScanLexer<'_>, valid: &[bool; 34], mark_end: bool
     found
 }
 
-/// Unlike the C out-parameter, a found token is carried only by a found directive.
+/// A directive from the scanner. Only variants that report a match carry a
+/// token. C uses a separate output parameter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ParseDirective {
     ContinueNothing,
@@ -739,7 +743,7 @@ fn eat_whitespace(lexer: &mut ScanLexer<'_>, valid_symbols: &[bool; 34]) -> Pars
             } else if comment == ContinueSlashConsumed {
                 return ContinueSlashConsumed;
             } else if lexer.lookahead() == '/' as i32 {
-                // Preserve C's ordering: a consumed slash has already returned above.
+                // As in C, ContinueSlashConsumed has already returned.
                 has_seen_single_comment = true;
                 while lexer.lookahead() != '\n' as i32 && lexer.lookahead() != 0 {
                     lexer.advance(true);
@@ -819,18 +823,19 @@ fn find_possible_compiler_directive(lexer: &mut ScanLexer<'_>) -> Token {
     full_match.map_or(HashSymbol, |index| DIRECTIVE_SYMBOLS[index])
 }
 
-/// The scanner's entire persistent payload is the four serialized hash-count
-/// bytes. Most scans need only a zero test; decode the integer only for raw
-/// strings so ordinary snapshots need no byte-order conversion.
+/// The scanner stores only the four serialized bytes of the hash count between
+/// scans. Most scans need only a zero check. Decode the integer only for raw
+/// strings to avoid byte order conversions for ordinary snapshots.
 #[derive(Default)]
 pub(crate) struct Scanner {
     raw_str_hash_count: [u8; 4],
 }
 
 impl Scanner {
-    // This is the only production caller's whitespace/comment path. Inline it
-    // so the stack-local ScanLexer does not require another call frame and
-    // the common operator dispatch keeps its known call-site arguments.
+    // The only production caller uses this path for whitespace and comments.
+    // Inline it to avoid an extra stack frame for the local ScanLexer. The
+    // compiler can then use the known arguments at the call site to optimize
+    // the common operator dispatch.
     #[inline(always)]
     fn scan_tokens(&mut self, lexer: &mut ScanLexer<'_>, valid_symbols: &[bool; 34]) -> bool {
         let token_is_immediate = !should_treat_as_wspace(lexer.lookahead());
@@ -886,8 +891,9 @@ impl Scanner {
             return true;
         }
 
-        // Keep this last: even a failed attempt consumes hashes. Without a
-        // hash or an active raw string, the helper cannot consume or match.
+        // Try this last because even a failed attempt consumes hashes. Without
+        // a hash or an active raw string, the helper can't consume input or
+        // match.
         if valid_symbols[RawStrPart as usize]
             && (lexer.lookahead() == 0x23 || self.raw_str_hash_count != [0; 4])
             && let Some(token) = self.eat_raw_str_part(lexer, valid_symbols)
@@ -933,9 +939,9 @@ impl Scanner {
             lexer.mark_end();
             while lexer.lookahead() != '#' as i32 && lexer.lookahead() != 0 {
                 let c = lexer.lookahead();
-                // C truncates lookahead into uint8_t. A run of non-ASCII
-                // backslash aliases must retain the mark before its first
-                // alias; only a literal backslash marks within that run.
+                // C truncates lookahead to uint8_t. Keep the mark before the
+                // first character in a run of non-ASCII backslash aliases. Only
+                // a literal backslash sets a new mark within the run.
                 if c as u8 == b'\\' && (last_char != b'\\' || c == 0x5c) {
                     lexer.mark_end();
                 }
@@ -986,7 +992,7 @@ impl ExternalScanner for Scanner {
         };
         let lexer = &mut ScanLexer::new(lexer);
         let c = lexer.lookahead();
-        // Without whitespace, a slash or a hash, only operators can match.
+        // Without whitespace, a slash, or a hash, only operators can match.
         // Continued raw-string content is allowed to begin with any character.
         if !should_treat_as_wspace(c)
             && c != 0x2f
@@ -1236,7 +1242,7 @@ mod tests {
                 } else if comment == ContinueSlashConsumed {
                     return ContinueSlashConsumed;
                 } else if lexer.lookahead() == '/' as i32 {
-                    // Preserve C's ordering: a consumed slash has already returned above.
+                    // As in C, ContinueSlashConsumed has already returned.
                     has_seen_single_comment = true;
                     while lexer.lookahead() != '\n' as i32 && lexer.lookahead() != 0 {
                         lexer.advance(true);
@@ -1457,8 +1463,9 @@ mod tests {
 
     #[test]
     fn operators_match_c_candidate_loop() {
-        // Exercise overlapping prefixes, reservation, terminators, the consumed
-        // slash path, and lexer side effects on both successful and failed scans.
+        // Check overlapping prefixes, reserved operators, terminators, and the
+        // path after consuming a slash. Check lexer side effects on both
+        // successful and failed scans.
         let tails = [
             "",
             " ",

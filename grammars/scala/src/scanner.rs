@@ -1,7 +1,7 @@
-//! Scala's external scanner, translated from scanner.c.
+//! A Rust translation of Scala's external scanner in `scanner.c`.
 //!
-//! Layout widths and saved positions are the C scanner's wrapping i16 values.
-//! Snapshots retain the native-endian i16 representation, including case flags.
+//! Layout widths and saved positions use wrapping i16 arithmetic as in C.
+//! Snapshots store i16 values in native byte order, including the case flags.
 
 use tree_sitter_language::{ExternalScanner, Lexer, SERIALIZATION_BUFFER_SIZE};
 
@@ -191,8 +191,8 @@ fn at_case_region_width(prev: i16, width: i16) -> bool {
     prev != -1 && prev & CASE_INDENT_FLAG != 0 && width == indent_width(prev)
 }
 
-// '/' is deliberately excluded: it may open a comment. Unicode operators
-// likewise stay with the internal lexer instead of taking layout paths.
+// Exclude '/' because it can start a comment. Leave Unicode operators to the
+// internal lexer rather than handling them as layout.
 fn is_op_char(c: i32) -> bool {
     b"!#%&*+-<=>?@\\^|~:".iter().any(|&op| c == op as i32)
 }
@@ -341,9 +341,9 @@ fn scan_word(lexer: &mut dyn Lexer, word: &str) -> bool {
         || lexer.lookahead() == b'$' as i32)
 }
 
-// Return a borrowed ASCII word, or None if it overflows the C buffer. Still
-// consume the complete identifier on failure. The final byte stays the NUL
-// terminator, just as in the source, though comparisons use slices here.
+// Returns a borrowed ASCII word or None if the word would overflow the C
+// buffer. Consume the entire identifier even on failure. Reserve the last byte
+// for the NUL terminator as in C even though comparisons here use slices.
 fn read_word<'a>(lexer: &mut dyn Lexer, buf: &'a mut [u8]) -> Option<&'a str> {
     let mut len = 0;
     let mut not_keyword = false;
@@ -490,14 +490,15 @@ fn check_comment_at_layout(lexer: &mut dyn Lexer, valid_symbols: &[bool]) -> Com
                     continue;
                 }
                 if lexer.lookahead() == b'/' as i32 {
-                    // Cannot re-mark backwards: include the trailing line comment.
+                    // Include the trailing line comment because the mark can't
+                    // move backwards.
                     while !lexer.eof() && lexer.lookahead() != b'\n' as i32 {
                         advance(lexer);
                     }
                     finish_block_comment(lexer);
                     return CommentAtLayout::Lexed;
                 }
-                // A lone '/' is code; preserve the off-by-one column.
+                // Treat a lone '/' as code and preserve the off-by-one column.
                 return CommentAtLayout::SameLineCode;
             }
             return CommentAtLayout::SameLineCode;
@@ -521,8 +522,8 @@ fn skip_delimited(lexer: &mut dyn Lexer, close: i32, escapes: bool) {
     }
 }
 
-// After an opening quote, a character literal returns zero; a Scala quote
-// returns its first character, which still contributes to bracket depth.
+// After the opening quote, return zero for a character literal. For a Scala
+// quote, return the first character so it still counts toward bracket depth.
 fn skip_char_or_quote_tail(lexer: &mut dyn Lexer) -> i32 {
     if lexer.lookahead() == b'\\' as i32 {
         advance(lexer);
@@ -917,8 +918,9 @@ impl Scanner {
                     if word
                         .is_some_and(|w| ["else", "catch", "finally", "yield", "do"].contains(&w))
                     {
-                        // mark_end above makes this a zero-width gate. 'do' is
-                        // deliberately ungated: it can also start a statement.
+                        // The earlier mark_end makes this a zero-width gate.
+                        // Leave 'do' ungated because it can also start a
+                        // statement.
                         if valid_symbols[CONTROL_TAIL_GATE]
                             && word
                                 .is_some_and(|w| ["else", "catch", "finally", "yield"].contains(&w))

@@ -1,4 +1,4 @@
-//! The JSDoc external scanner, translated from `src/scanner.c`.
+//! A Rust translation of the external JSDoc scanner in `src/scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer};
 
@@ -8,8 +8,8 @@ const TYPE_TOKEN: usize = 0;
 /// The C scanner has no payload or persistent state.
 pub(crate) struct Scanner;
 
-/// Scans to the next balanced `}`, leaving the lexer on it. A newline, a NUL or the
-/// end of the input first means there is no type.
+/// Scans up to the next matching `}` and leaves the lexer on it. If a newline,
+/// a NUL, or the end of the input comes first, there is no type.
 fn scan_for_type(lexer: &mut dyn Lexer) -> bool {
     let mut stack = 0i32;
     loop {
@@ -57,7 +57,7 @@ pub(crate) fn create() -> Box<dyn ExternalScanner> {
 mod tests {
     use super::*;
 
-    /// A lexer over a string, recording where `mark_end` was called.
+    /// A string lexer that records where `mark_end` was called.
     struct TestLexer {
         input: Vec<i32>,
         position: usize,

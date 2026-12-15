@@ -17,7 +17,7 @@ pub struct Query {
 
 type PatternPropertyPredicates = Box<[(QueryProperty, bool)]>;
 
-/// Owned names; capture_names builds a safely borrowed view on demand.
+/// Owned names. `capture_names` builds a safely borrowed view on demand.
 #[derive(Debug)]
 struct CaptureNames {
     storage: Box<[Box<str>]>,
@@ -60,7 +60,8 @@ pub struct QueryMatch<'cursor, 'tree> {
     pub pattern_index: usize,
     pub captures: Vec<QueryCapture<'tree>>,
     id: u32,
-    /// remove() queues an id; advance drains the queue before touching the engine.
+    /// A queue of IDs added by `remove()`. `advance` drains it before accessing
+    /// the engine.
     removals: &'cursor Mutex<Vec<u32>>,
 }
 
@@ -119,7 +120,8 @@ pub enum QueryErrorKind {
     Language,
 }
 
-/// Booleans have the binding's order: positive, then match_all_nodes.
+/// Boolean flags in the same order as the binding (`positive` followed by
+/// `match_all_nodes`).
 #[derive(Debug)]
 enum TextPredicateCapture {
     EqString(u32, Box<str>, bool, bool),
@@ -138,13 +140,15 @@ pub struct QueryCursorState {
     pub(crate) current_byte_offset: u32,
 }
 
-/// Concrete iterator backing nodes_for_capture_index (keeps the API fully safe).
+/// The concrete iterator for `nodes_for_capture_index`. It keeps the API
+/// entirely safe.
 pub struct NodesForCaptureIndex<'a, 'tree> {
     captures: std::slice::Iter<'a, QueryCapture<'tree>>,
     capture_index: u32,
 }
 
-// Metadata and matches own their buffers: no lifetime erasure is necessary.
+// Metadata and matches own their buffers, so there's no need to erase
+// lifetimes.
 impl CaptureNames {
     fn new(names: Vec<Box<str>>) -> Self {
         Self {
@@ -166,7 +170,8 @@ impl Query {
             .map_err(|error| compile_error(language, source, error))?;
         Self::from_compiled(compiled, source)
     }
-    /// Counterpart of binding Query::from_raw_parts, without FFI or raw pointers.
+    /// Builds a query like the binding's `Query::from_raw_parts` but without
+    /// FFI or raw pointers.
     fn from_compiled(compiled: CompiledQuery, source: &str) -> Result<Self, QueryError> {
         let string_count = ts_query_string_count(&compiled);
         let capture_count = ts_query_capture_count(&compiled);
@@ -417,8 +422,9 @@ impl Query {
     pub fn pattern_count(&self) -> usize {
         ts_query_pattern_count(&self.compiled) as usize
     }
-    /// Return names borrowed from this query. The vector owns only the views.
-    /// Unlike the FFI binding's self-referential slice this is entirely safe Rust.
+    /// Returns the names borrowed from this query. The vector owns only the
+    /// views. Unlike the FFI binding's self-referential slice, this uses only
+    /// safe Rust.
     pub fn capture_names(&self) -> Vec<&str> {
         self.capture_names
             .storage
@@ -890,13 +896,13 @@ impl<'query, 'tree: 'query, T: TextProvider<I>, I: AsRef<[u8]>> StreamingIterato
     }
 }
 impl<'query, 'tree: 'query, T: TextProvider<I>, I: AsRef<[u8]>> QueryMatches<'query, 'tree, T, I> {
-    /// Advance and return an owned match, allowing captures to be iterated by
-    /// value (`for capture in found.captures`) without moving out of a shared
-    /// streaming reference. The current match is also retained for `get` and
-    /// `get_mut`, just as with the borrowed streaming-trait API.
+    /// Advances the iterator and returns an owned match. You can iterate over
+    /// its captures by value (`for capture in found.captures`) without moving
+    /// them out of a shared reference. As in the borrowed streaming API, the
+    /// iterator keeps the current match for `get` and `get_mut`.
     ///
-    /// Use [`StreamingIterator::next`] explicitly to borrow the current result
-    /// instead, avoiding this convenience method's capture-vector clone.
+    /// Call [`StreamingIterator::next`] explicitly to borrow the current result
+    /// without cloning the capture vector.
     #[allow(clippy::should_implement_trait)] // The borrowed StreamingIterator API is also implemented.
     pub fn next(&mut self) -> Option<QueryMatch<'query, 'tree>> {
         StreamingIterator::next(self).cloned()

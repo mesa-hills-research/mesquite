@@ -1,8 +1,8 @@
 # Grammars
 
-Each grammar is a crate, `mesquite_<key>` in `grammars/<key>/`. Its `lib.rs`,
-`lex.rs` and `tables.bin` are generated from the grammar's `parser.c`, and `scanner.rs`
-is the translated external scanner, where the grammar has one.
+Each grammar has its own crate named `mesquite_<key>`. The files `lib.rs`, `lex.rs`,
+and `tables.bin` are generated from the grammar's `parser.c`. If the grammar has an
+external scanner, `scanner.rs` contains its Rust translation.
 
 | Language | Package | Library | Constant | Upstream crate | Version | License |
 |---|---|---|---|---|---|---|
@@ -67,36 +67,36 @@ is the translated external scanner, where the grammar has one.
 
 ## Upstream crates with two grammars
 
-Five upstream crates hold two grammars each: tree-sitter-typescript (TypeScript and
-TSX), tree-sitter-php (PHP, and PHP without HTML), tree-sitter-md (Markdown block and
-inline), tree-sitter-ocaml (OCaml and OCaml interfaces) and tree-sitter-xml (XML and
-DTD). Here each grammar has its own crate, and the first crate of each pair re-exports
-the second under upstream's name. So `tree_sitter_typescript::LANGUAGE_TSX`,
-`tree_sitter_php::LANGUAGE_PHP_ONLY`, `tree_sitter_md::INLINE_LANGUAGE`,
-`tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE` and `tree_sitter_xml::LANGUAGE_DTD` work
-as upstream, and the second crate can also be used alone (`tree_sitter_tsx::LANGUAGE`).
+Mesquite splits each of these five upstream crates into two. The first crate
+re-exports the second grammar's constant under its upstream name. You can also use
+the second crate on its own (for example, `tree_sitter_tsx::LANGUAGE`).
 
-tree-sitter-fsharp's signature grammar (`LANGUAGE_SIGNATURE`) and tree-sitter-ocaml's
-type grammar (`LANGUAGE_OCAML_TYPE`) aren't included.
+| Upstream crate | First grammar | Second grammar | Re-export |
+|---|---|---|---|
+| tree-sitter-typescript | TypeScript | TSX | `tree_sitter_typescript::LANGUAGE_TSX` |
+| tree-sitter-php | PHP | PHP without HTML | `tree_sitter_php::LANGUAGE_PHP_ONLY` |
+| tree-sitter-md | Markdown block | Markdown inline | `tree_sitter_md::INLINE_LANGUAGE` |
+| tree-sitter-ocaml | OCaml | OCaml interfaces | `tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE` |
+| tree-sitter-xml | XML | DTD | `tree_sitter_xml::LANGUAGE_DTD` |
+
+Mesquite omits the signature grammar from tree-sitter-fsharp (`LANGUAGE_SIGNATURE`)
+and the type grammar from tree-sitter-ocaml (`LANGUAGE_OCAML_TYPE`).
 
 ## Queries
 
-The Astro, diff and JSDoc crates also hold their upstream crates' queries, under the same
-names: `HIGHLIGHTS_QUERY` in all three and `INJECTIONS_QUERY` in Astro.
+The Astro, diff, and JSDoc crates include the upstream `HIGHLIGHTS_QUERY` constant.
+Astro also includes `INJECTIONS_QUERY`.
 
 ## Library names
 
-Library names follow the upstream crates, suffixes included: `tree_sitter_astro_next`
-(tree-sitter-astro-next), `tree_sitter_kotlin_ng` (tree-sitter-kotlin-ng),
-`tree_sitter_toml_ng` (tree-sitter-toml-ng), `tree_sitter_md` (tree-sitter-md),
-`tree_sitter_svelte_ng` (tree-sitter-svelte-ng), `tree_sitter_sequel` (tree-sitter-sequel,
-the SQL grammar) and `ts_parser_perl` (ts-parser-perl).
+Library names match the upstream crates, including suffixes like `_next` and `_ng`.
+For example, the SQL grammar uses `tree_sitter_sequel` and Perl uses `ts_parser_perl`.
 
 ## Repository layout
 
-- `runtime/`: the runtime (`mesquite`). Most of its modules mirror a C source
-  file of the same name and keep C's function names.
-- `tables/`: `mesquite_language` (library `tree_sitter_language`), the
-  counterpart of upstream's tree-sitter-language crate. The runtime and the grammar
-  crates share it. It holds the grammar tables and `LanguageFn`.
-- `grammars/<key>/`: the grammar crates.
+- `runtime/` contains the `mesquite` runtime. Most modules correspond to a C source
+  file of the same name and keep the C function names.
+- `tables/` contains `mesquite_language` (library `tree_sitter_language`). It corresponds
+  to the upstream tree-sitter-language crate. The runtime and grammar crates use it to
+  share the grammar tables and `LanguageFn`.
+- `grammars/<key>/` contains the crate for each grammar.

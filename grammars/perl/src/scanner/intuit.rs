@@ -48,7 +48,7 @@ fn regcurly(s: &[u8]) -> bool {
     s.get(i) == Some(&b'}') && (min_present || max_present)
 }
 
-/// True means subscript; false means a character class or quantifier.
+/// Returns true for a subscript and false for a character class or quantifier.
 pub(super) fn intuit_more(s: &[u8]) -> bool {
     if s.is_empty() {
         return true;
@@ -132,8 +132,8 @@ pub(super) fn intuit_more(s: &[u8]) -> bool {
                     if is_perl_keyword(&s[d..i]) {
                         weight -= 150;
                     }
-                    // Intentionally leave i at the first non-alpha; the loop
-                    // increment skips it, exactly as Perl's pointer walk does.
+                    // Leave i at the first nonalphabetic character. The loop
+                    // increment skips it just as Perl's pointer walk does.
                 }
                 if !first_time && un_char == prev.wrapping_add(1) {
                     weight += 5;

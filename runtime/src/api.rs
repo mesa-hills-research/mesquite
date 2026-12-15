@@ -1,4 +1,5 @@
-//! Binding-compatible, safe public API. Runtime algorithms live in sibling modules.
+//! The safe public API follows tree-sitter's Rust binding. Sibling modules
+//! implement the runtime algorithms.
 use crate::{
     Language, LanguageMetadata, Node, Parser, Tree, TreeCursor,
     language::*,
@@ -80,7 +81,8 @@ pub struct ParseState {
 }
 type FieldId = NonZeroU16;
 
-/// Cursor-backed iteration, retaining the binding's exclusive cursor borrow.
+/// An iterator over children that borrows the cursor exclusively, as in the
+/// Rust binding.
 pub struct Children<'cursor, 'tree> {
     pub(crate) cursor: &'cursor mut TreeCursor<'tree>,
     pub(crate) remaining: usize,
@@ -755,9 +757,9 @@ impl<'tree> Iterator for Children<'_, 'tree> {
         (self.remaining, Some(self.remaining))
     }
 
-    // The binding uses (0..child_count).map(...) with cursor movement inside
-    // the mapping closure. Preserve Map's specialized consumers: skipped
-    // indices do not execute that closure and therefore do not move the cursor.
+    // The binding moves the cursor inside the closure passed to
+    // (0..child_count).map(...). Preserve Map's specialized consumers so
+    // skipping an index skips the closure and leaves the cursor in place.
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
         self.remaining = self.remaining.saturating_sub(n);
         self.next()
@@ -1008,7 +1010,8 @@ mod tests {
 
     #[test]
     fn children_count_and_exhaustion_do_not_visit_the_cursor() {
-        // No tree is needed: these operations must not ask the cursor for a node.
+        // These operations need no tree because they must not ask the cursor
+        // for a node.
         let mut cursor = TreeCursor {
             tree: None,
             stack: Vec::new(),

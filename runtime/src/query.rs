@@ -1,4 +1,4 @@
-//! Query compiler and execution data, mirroring query.c.
+//! Data for compiling and running queries. The layout follows query.c.
 use crate::{
     clock::{Clock, DurationMicros},
     language::Language,
@@ -70,7 +70,8 @@ pub(crate) struct Slice {
     pub length: u32,
 }
 
-/// Retain the flat, NUL-separated byte layout and insertion order of C's table.
+/// A flat table of NUL-separated bytes in the same insertion order as C's
+/// table.
 #[derive(Debug, Default)]
 pub(crate) struct SymbolTable {
     pub characters: Vec<u8>,
@@ -109,8 +110,9 @@ pub(crate) struct PredicateStep {
     pub value_id: u32,
 }
 
-/// C parser status, including the internal -1 PARENT_DONE sentinel. This is not
-/// the public binding error: Predicate errors are diagnosed by query-api.
+/// The C parser's internal status code. It includes the PARENT_DONE sentinel
+/// (-1) and differs from the public error type. The query API diagnoses
+/// predicate errors separately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum QueryErrorCode {
     ParentDone,
@@ -192,7 +194,8 @@ pub(crate) struct AnalysisSubgraph {
 pub(crate) type AnalysisSubgraphArray = Vec<AnalysisSubgraph>;
 #[derive(Debug)]
 pub(crate) struct StatePredecessorMap {
-    /// Flat rows of 257 entries: count, then at most 256 predecessors.
+    /// Flat rows of 257 entries. Each row starts with a count followed by up to
+    /// 256 predecessors.
     pub contents: Vec<StateId>,
 }
 
@@ -203,7 +206,8 @@ pub(crate) struct QueryState {
     pub start_depth: u16,
     pub step_index: u16,
     pub pattern_index: u16,
-    /// Assignments/increments must mask to C's 12-bit field.
+    /// The number of captures consumed. Mask each assignment and increment
+    /// to match C's 12-bit field.
     pub consumed_capture_count: u16,
     pub seeking_immediate_match: bool,
     pub has_in_progress_alternatives: bool,
@@ -225,8 +229,9 @@ pub(crate) struct CaptureListPool<'tree> {
     pub free_capture_list_count: u32,
 }
 
-/// Lifetime-independent half of TSQueryCursor. It survives executions; in
-/// particular, lowering the limit must not discard already allocated pool slots.
+/// The lifetime-independent part of TSQueryCursor. It persists across
+/// executions. Lowering the match limit must preserve previously allocated pool
+/// slots.
 #[derive(Debug)]
 pub(crate) struct CursorConfig {
     pub max_capture_list_count: u32,
@@ -237,22 +242,27 @@ pub(crate) struct CursorConfig {
     pub end_point: Point,
     pub timeout_duration: DurationMicros,
     pub did_exceed_match_limit: bool,
-    /// Full pool slot count, updated by prepare_to_capture on each acquisition.
-    /// It persists even if execution stops early or the match limit is lowered.
+    /// The full number of pool slots. prepare_to_capture updates it on every
+    /// acquisition. The count persists even if execution stops early or the
+    /// match limit decreases.
     pub allocated_capture_list_count: u32,
-    /// States contain ids, not borrowed nodes. Mutate these Vecs in place through
-    /// QueryExecution.config and clear them on exec; do not move them out.
+    /// States contain IDs rather than borrowed nodes. Update these Vecs in
+    /// place through QueryExecution.config and clear them on exec without
+    /// moving them out.
     pub states: Vec<QueryState>,
     pub finished_states: Vec<QueryState>,
 }
 
-/// Borrowed half of TSQueryCursor. No query/tree/callback reference is stored in
-/// the persistent public cursor. Settings, states and limit status live in `config`.
+/// The borrowed part of TSQueryCursor. The persistent public cursor stores
+/// settings, states, and limit status in `config` but keeps no references to
+/// the query, tree, or callbacks.
 ///
-/// Do not implement Drop here (or on another wrapper borrowing the cursor).
-/// Drop checking would keep the exclusive cursor borrow live until scope exit,
-/// rejecting binding-compatible access to the cursor after the iterator's last use.
-/// Persist bookkeeping as execution runs; implicit field drop needs no write-back.
+/// Do not implement Drop here or on any wrapper that borrows the cursor. Drop
+/// checking would extend the exclusive borrow to the end of the scope. That
+/// would prevent access to the cursor after the iterator's last use even
+/// though the binding allows it.
+/// Save bookkeeping updates as execution proceeds so dropping the fields
+/// requires no write-back.
 pub(crate) struct QueryExecution<'query, 'tree: 'query> {
     pub config: &'query mut CursorConfig,
     pub query: &'query CompiledQuery,
@@ -269,8 +279,9 @@ pub(crate) struct QueryExecution<'query, 'tree: 'query> {
     pub halted: bool,
 }
 
-/// Owned, transient result. Clone captures before C's released pool slot is reused;
-/// truncate the exposed length to u16 just as TSQueryMatch.capture_count does.
+/// A temporary owned result. Clone the captures before the released pool slot
+/// is reused. Truncate the visible length to u16 as in C's
+/// TSQueryMatch.capture_count.
 pub(crate) struct QueryMatchData<'tree> {
     pub id: u32,
     pub pattern_index: u16,
@@ -284,7 +295,6 @@ pub(crate) struct InProgressCapture {
     pub is_definite: bool,
 }
 
-// The query parser, analysis and execution are in the sibling `query_*` files.
 pub(crate) fn stream_advance(stream: &mut Stream<'_>) -> bool {
     stream.input += usize::from(stream.next_size);
     if stream.input < stream.source.len() {
@@ -602,8 +612,9 @@ pub(crate) fn symbol_table_id_for_name(table: &SymbolTable, name: &[u8]) -> i32 
         }
         let start = slice.offset as usize;
         let stored = &table.characters[start..start + slice.length as usize];
-        // C uses strncmp, not memcmp: equal-length names with identical
-        // prefixes through an embedded NUL compare equal, even if tails differ.
+        // C compares names with strncmp rather than memcmp. Equal-length names
+        // that match through an embedded NUL compare equal even if the rest
+        // differs.
         let mut equal = true;
         for (&left, &right) in stored.iter().zip(name) {
             if left != right {
@@ -734,8 +745,8 @@ pub(crate) fn analysis_state__recursion_depth(state: &AnalysisState) -> u32 {
 }
 
 pub(crate) fn analysis_state__compare(left: &AnalysisState, right: &AnalysisState) -> i32 {
-    // Preserve C's asymmetric depth handling: a shallower left state always
-    // sorts later, but a deeper left state compares the common prefix first.
+    // Preserve C's asymmetric depth comparison. A shallower left state always
+    // sorts later. For a deeper left state, compare the common prefix first.
     if left.depth < right.depth {
         return 1;
     }

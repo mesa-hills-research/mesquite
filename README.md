@@ -10,18 +10,19 @@ Mesquite is a pure, safe Rust port of [tree-sitter](https://github.com/tree-sitt
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/mesa-hills-research/mesquite/main/docs/images/mesquite-demo-still.png">
-  <img src="https://raw.githubusercontent.com/mesa-hills-research/mesquite/main/docs/images/mesquite-demo.gif" alt="Mesquite highlights all 252,611 lines of SQLite's sqlite3.c in a terminal as they stream past, in 1.19 seconds." width="830">
+  <img src="https://raw.githubusercontent.com/mesa-hills-research/mesquite/main/docs/images/mesquite-demo.gif" alt="In 1.19 seconds Mesquite highlights all 252,611 lines of SQLite's sqlite3.c as they stream through a terminal." width="830">
 </picture>
 
-- **Pure Rust.** No C sources, build scripts or C compiler. The only external
+- Mesquite builds without C sources, build scripts, or a C compiler. Its only external
   dependencies are `regex` and `streaming-iterator`.
-- **Safe.** Every crate has `#![forbid(unsafe_code)]`.
-- **Drop-in names.** The runtime's library is `tree_sitter` and follows tree-sitter's
-  Rust API. Each grammar crate's library and constants are named like the upstream
-  crate's (`tree_sitter_rust::LANGUAGE`), so most code that uses tree-sitter only needs
-  its `Cargo.toml` changed.
-- **Same results as C.** Trees, incremental reparses, query results and progress
-  callbacks match the C library's, apart from a few [C bugs it fixes](docs/api-differences.md#fixes).
+- Every crate uses `#![forbid(unsafe_code)]`.
+- The `tree_sitter` library follows tree-sitter's Rust API. The grammar crates keep the
+  upstream names for libraries and constants (for example, `tree_sitter_rust::LANGUAGE`).
+  Most projects can switch to Mesquite by editing only `Cargo.toml`.
+- Mesquite omits the C API and WebAssembly support. Its `Parser` is `Send` but not
+  `Sync`. See [Differences from tree-sitter 0.25.10](docs/api-differences.md).
+- Trees, incremental reparses, query results, and progress callbacks match the C
+  library's except for a few [bugs Mesquite fixes](docs/api-differences.md#fixes).
 
 ## Languages
 
@@ -29,15 +30,15 @@ Astro, Bash, C, C#, C++, CMake, CSS, CUDA, Dart, Diff, Elixir, Elm, Embedded tem
 (ERB, EJS), Erlang, F#, Fortran, GLSL, Go, GraphQL, Haskell, HCL, HTML, Java, JavaScript,
 JSDoc, JSON, Julia, Kotlin, Lua, Make, Markdown, Objective-C, OCaml, Odin, Perl, PHP,
 PowerShell, Protocol Buffers, Python, R, Ruby, Rust, Scala, Solidity, SQL, Svelte, Swift,
-TOML, TypeScript and TSX, Verilog, XML and DTD, YAML, Zig.
+TOML, TypeScript and TSX, Verilog, XML and DTD, YAML, and Zig.
 
-The crates, with their upstream versions and constants, are listed in
-[docs/grammars.md](docs/grammars.md).
+[Grammars](docs/grammars.md) lists each crate with its upstream version and constants.
 
 ## Speed
 
-Parse time relative to C tree-sitter 0.25.10 with the same grammars (below 1 is faster),
-with C built by GCC 13.4 or Clang 21.1.
+The table compares Mesquite's parse time with C tree-sitter 0.25.10 built with GCC 13.4
+or Clang 21.1. Both libraries used the same grammars. A ratio below 1 means Mesquite
+was faster.
 
 | Inputs | GCC 13.4 | Clang 21.1 |
 |---|---:|---:|
@@ -51,10 +52,13 @@ with C built by GCC 13.4 or Clang 21.1.
 | Go | 0.66 | 0.80 |
 | Java | 0.66 | 0.79 |
 
-Mesquite is faster on 57 of the 58 grammars. Its large grammar tables are read in place
-from the binary, as C reads its static arrays, so a grammar's first use takes at most 0.1
-ms. Every grammar, memory, binary size, reparsing, the machine, the method and how to
-compare on your own files are in [docs/speed.md](docs/speed.md).
+Mesquite was faster on 57 of the 58 grammars. Like C with its static arrays, Mesquite
+reads large grammar tables in place from the binary, so the first parse with each
+grammar took at most 0.1 ms longer than the second.
+
+See [Speed](docs/speed.md) for results by grammar, memory use, binary size, and reparse
+costs. It also describes the machine, the benchmark method, and how to compare the
+libraries on your own files.
 
 ## Installation
 
@@ -66,8 +70,9 @@ mesquite = "0.26.1"
 mesquite_rust = "0.2.0"
 ```
 
-The library names are `tree_sitter` and `tree_sitter_rust`, so `use tree_sitter::...`
-lines stay as they are. To keep upstream's dependency names as well, rename the packages:
+The libraries are still called `tree_sitter` and `tree_sitter_rust`, so you can keep
+your `use tree_sitter::...` imports. To keep the upstream dependency names too, rename
+the packages in `Cargo.toml`:
 
 ```toml
 [dependencies]
@@ -75,9 +80,8 @@ tree-sitter = { package = "mesquite", version = "0.26.1" }
 tree-sitter-rust = { package = "mesquite_rust", version = "0.2.0" }
 ```
 
-Mesquite 0.26 still follows tree-sitter 0.25.10. Its version moved past 0.25 when the
-grammar crates' tables changed, so it needs the 0.2 grammar crates. The crates use the
-2024 edition and need Rust 1.89 or later.
+Mesquite 0.26 requires the 0.2 grammar crates because its API uses types from
+`mesquite_language` 0.2. All crates use the 2024 edition and require Rust 1.89 or later.
 
 ## Usage
 
@@ -109,15 +113,6 @@ while let Some(found) = matches.next() {
 }
 ```
 
-## Documentation
-
-- [Grammars](docs/grammars.md) lists every grammar crate with its upstream crate and
-  constants, and the repository layout.
-- [Differences](docs/api-differences.md) from tree-sitter 0.25.10: chiefly the missing C
-  API and WebAssembly support, a `Parser` that is `Send` but not `Sync`, and the C bugs
-  the port fixes.
-- [Speed](docs/speed.md) has the full comparison with C.
-
 ## Tests
 
 ```sh
@@ -126,7 +121,6 @@ cargo test --workspace
 
 ## License
 
-MIT, like tree-sitter and most of the grammars. Four grammars are Apache-2.0 (Astro,
-Elixir, Erlang and HCL). The copyright notices are in [NOTICE](NOTICE), and the license
-texts in [LICENSE](LICENSE), `runtime/LICENSE`, `tables/LICENSE` and
-`grammars/<key>/LICENSE`.
+Mesquite, tree-sitter, and most grammars use the MIT license. Astro, Elixir, Erlang,
+and HCL use Apache-2.0. See [NOTICE](NOTICE) for copyright notices and [LICENSE](LICENSE),
+`runtime/LICENSE`, `tables/LICENSE`, and `grammars/<key>/LICENSE` for the license texts.

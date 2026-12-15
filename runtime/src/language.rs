@@ -8,7 +8,8 @@ use tree_sitter_language::{
 const LANGUAGE_VERSION_WITH_RESERVED_WORDS: u32 = 15;
 const LANGUAGE_VERSION_WITH_PRIMARY_STATES: u32 = 14;
 
-/// A grammar is immutable, process-long, and provided by a generated Rust crate.
+/// An immutable grammar from a generated Rust crate. It lives for the duration
+/// of the process.
 #[derive(Clone, Copy)]
 pub struct Language {
     pub(crate) tables: &'static LanguageTables,
@@ -34,8 +35,8 @@ impl std::hash::Hash for Language {
         std::ptr::hash(self.tables, state);
     }
 }
-/// A borrowed action run, including its header. Keeping the reusable flag in
-/// that immutable header makes this handle just one slice (two machine words).
+/// A borrowed sequence of actions and its header. Keeping the reusable flag in
+/// the immutable header reduces this handle to one slice (two machine words).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TableEntry {
     entries: Table<ParseActionEntry>,
@@ -78,10 +79,13 @@ impl TableEntry {
 }
 const PARSE_TABLE_CACHE_SIZE: usize = 16384;
 
-/// Parser-local memoization of immutable compact parse-table entries. Cache
-/// collisions only trigger the original lookup, and changing grammars clears it.
-/// Interior mutability lets independent parser operations borrow the cache along
-/// with stack/token state; the parser remains Send without locks or atomics.
+/// A per-parser cache of immutable entries from the compact parse table. A
+/// collision just repeats the original lookup. Changing grammars clears the
+/// cache.
+///
+/// Interior mutability lets independent parser operations borrow the cache
+/// alongside stack and token state. The parser remains Send without locks or
+/// atomics.
 pub(crate) struct ParseTableCache {
     entries: Box<[std::cell::Cell<u64>; PARSE_TABLE_CACHE_SIZE]>,
 }
@@ -194,7 +198,8 @@ impl ParseTableCache {
     }
 }
 
-/// Internal lookaheads are needed by error recovery. No public iterator API.
+/// An internal lookahead iterator for error recovery. The public API doesn't
+/// expose it.
 #[derive(Clone, Debug)]
 pub(crate) struct LookaheadIterator {
     pub language: Language,
@@ -211,7 +216,7 @@ pub(crate) struct LookaheadIterator {
 }
 
 pub(crate) fn ts_language_copy(language: &Language) -> Language {
-    // Native grammars have static storage; wasm languages are outside this port.
+    // Native grammars have static storage. Mesquite omits wasm languages.
     *language
 }
 
@@ -378,8 +383,8 @@ pub(crate) fn ts_language_symbol_name(language: &Language, symbol: Symbol) -> Op
     }
 }
 
-/// `strncmp(input, c_name, input.len())`, including the C string terminator.
-/// In particular, the special ERROR lookup deliberately accepts a prefix.
+/// Compares names like `strncmp(input, c_name, input.len())`, including the C
+/// string terminator. The special ERROR lookup intentionally accepts a prefix.
 fn compare_name_prefix(input: &[u8], c_name: &str) -> i32 {
     for (i, &byte) in input.iter().enumerate() {
         let other = c_name.as_bytes().get(i).copied().unwrap_or(0);
@@ -576,7 +581,8 @@ pub(crate) fn ts_language_lookaheads(language: &Language, state: StateId) -> Loo
         language: *language,
         data_index,
         group_end,
-        // C leaves it 0 and never reads it; a large state's values are read by state.
+        // C leaves this field at 0 and never reads it. Here the iterator uses
+        // it to look up values for large states.
         state,
         table_value: 0,
         section_index: 0,

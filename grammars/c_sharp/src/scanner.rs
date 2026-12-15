@@ -1,4 +1,4 @@
-//! The C# grammar's external scanner, translated from `src/scanner.c`.
+//! A Rust translation of the C# grammar's external scanner in `src/scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer, SERIALIZATION_BUFFER_SIZE};
 
@@ -16,7 +16,7 @@ const RAW_STRING_START: usize = 9;
 const RAW_STRING_END: usize = 10;
 const RAW_STRING_CONTENT: usize = 11;
 
-// StringType is a bit mask: verbatim interpolations also carry REGULAR.
+// StringType is a bit mask. Verbatim interpolations also carry REGULAR.
 const REGULAR: u8 = 1 << 0;
 const VERBATIM: u8 = 1 << 1;
 const RAW: u8 = 1 << 2;
@@ -50,8 +50,8 @@ pub(crate) struct Scanner {
     interpolation_stack: Vec<Interpolation>,
 }
 
-// C's iswspace in the default locale, not Unicode whitespace.
-// Rust's is_ascii_whitespace also differs: it excludes vertical tab.
+// Matches C's iswspace in the default locale, not Unicode whitespace. Rust's
+// is_ascii_whitespace differs too because it excludes vertical tab.
 fn is_space(c: i32) -> bool {
     matches!(c, 0x09..=0x0d | 0x20)
 }
@@ -212,8 +212,8 @@ impl Scanner {
                         interpolation.string_type |= RAW;
                         self.interpolation_stack.push(interpolation);
                     }
-                    // One or three quotes push an interpolation; two quotes
-                    // are an empty string and leave the stack unchanged.
+                    // One or three quotes push an interpolation. Two quotes
+                    // form an empty string and leave the stack unchanged.
                 } else {
                     interpolation.string_type |= REGULAR;
                     self.interpolation_stack.push(interpolation);
@@ -312,8 +312,8 @@ impl Scanner {
             lexer.set_result_symbol(INTERPOLATION_STRING_CONTENT as u16);
 
             while lookahead != 0 {
-                // Check raw before verbatim, and verbatim before regular:
-                // string_type can contain more than one bit.
+                // Check raw before verbatim and verbatim before regular because
+                // string_type can have multiple bits set.
                 if current.is_raw() {
                     if lookahead == i32::from(b'"') {
                         lexer.mark_end();

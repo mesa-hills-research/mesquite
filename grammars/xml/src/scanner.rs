@@ -1,5 +1,5 @@
-//! The XML external scanner, translated from `xml/src/scanner.c` and
-//! `common/scanner.h` (with `TS_XML` defined).
+//! A Rust translation of the XML external scanner in `xml/src/scanner.c` and
+//! `common/scanner.h` with `TS_XML` defined.
 
 use tree_sitter_language::{ExternalScanner, Lexer, SERIALIZATION_BUFFER_SIZE};
 
@@ -20,9 +20,9 @@ const SELF_CLOSING_TAG_DELIMITER: usize = 10;
 #[derive(Default)]
 pub(crate) struct Scanner {
     tags: Vec<Vec<u8>>,
-    // Name buffers that no tag holds. The runtime restores the tag stack before every
-    // scan, and C allocates each name again there. Reusing the buffers gives the same
-    // names without the allocations.
+    // Name buffers currently unused by any tag. The runtime restores the tag
+    // stack before each scan. C allocates each name again on restore. Reusing
+    // buffers produces the same names without the allocations.
     spare: Vec<Vec<u8>>,
 }
 
@@ -73,7 +73,8 @@ fn scan_pi_target(lexer: &mut dyn Lexer, valid_symbols: &[bool]) -> bool {
                 if matches!(lexer.lookahead(), 0x6c | 0x4c) {
                     lexer.advance(false);
                     if is_valid_name_char(lexer.lookahead()) {
-                        // C also clears found_x_first here; the loop tail does so below.
+                        // C also clears found_x_first here. This loop clears it
+                        // at the end of the iteration.
                         let last_char_hyphen = lexer.lookahead() == i32::from(b'-');
                         lexer.advance(false);
                         if last_char_hyphen {
@@ -237,14 +238,14 @@ fn scan_cdata(lexer: &mut dyn Lexer) -> bool {
 }
 
 impl Scanner {
-    /// An empty name buffer.
+    /// Returns an empty name buffer.
     fn buffer(&mut self) -> Vec<u8> {
         self.spare.pop().unwrap_or_default()
     }
 
-    /// Keeps `name`'s buffer for a later name. A name that never allocated (such as
-    /// the empty names of tags a snapshot had no room for) isn't kept, so the spares
-    /// never outnumber the buffers.
+    /// Saves the buffer for another name. Skip names that never allocated a
+    /// buffer so the spare list never outgrows the number of buffers. This
+    /// includes the empty names of tags that didn't fit in a snapshot.
     fn recycle(&mut self, mut name: Vec<u8>) {
         if name.capacity() > 0 {
             name.clear();
@@ -712,7 +713,8 @@ mod tests {
 
     #[test]
     fn restoring_deep_stacks_keeps_spares_bounded() {
-        // A stack deeper than the snapshot holds: two names, then 9,998 empty ones.
+        // The stack is deeper than the snapshot can hold. Restore two names
+        // followed by 9,998 empty ones.
         let mut scanner = Scanner::default();
         let mut snapshot = Vec::new();
         snapshot.extend(2u32.to_ne_bytes());
@@ -760,7 +762,7 @@ mod tests {
             spare: Vec::new(),
         };
         let mut buffer = [0; SERIALIZATION_BUFFER_SIZE];
-        // 776 + 2 + 246 == 1024: rejected despite the actual entry fitting.
+        // Reject the entry even though it fits because 776 + 2 + 246 == 1024.
         assert_eq!(scanner.serialize(&mut buffer), 776);
         assert_eq!(scanner.tags[3].len(), 246);
 

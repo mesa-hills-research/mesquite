@@ -1,4 +1,4 @@
-//! The C++ raw-string external scanner, translated from `src/scanner.c`.
+//! A Rust translation of the external C++ raw string scanner in `src/scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer, SERIALIZATION_BUFFER_SIZE, Symbol};
 
@@ -22,7 +22,7 @@ impl Scanner {
         self.delimiter.fill(0);
     }
 
-    /// Scan the delimiter in `R"delimiter(content)delimiter"`.
+    /// Scans the delimiter in `R"delimiter(content)delimiter"`.
     fn scan_raw_string_delimiter(&mut self, lexer: &mut dyn Lexer) -> bool {
         if self.delimiter_length > 0 {
             // A closing delimiter must match the recorded opening delimiter.
@@ -38,7 +38,7 @@ impl Scanner {
         }
 
         loop {
-            // Preserve C's order: reaching the limit fails even if the next
+            // Keep C's check order. Reaching the limit fails even if the next
             // character is '('. Do not skip leading whitespace.
             if self.delimiter_length >= MAX_DELIMITER_LENGTH
                 || lexer.eof()
@@ -59,9 +59,9 @@ impl Scanner {
         }
     }
 
-    /// Scan content, excluding the closing `)delimiter"` sequence.
+    /// Scans the content up to but not including the closing `)delimiter"`.
     fn scan_raw_string_content(&self, lexer: &mut dyn Lexer) -> bool {
-        // None is C's -1: no candidate closing delimiter is in progress.
+        // None corresponds to C's -1. No closing delimiter is being matched.
         let mut delimiter_index = None;
         loop {
             // Even an incomplete raw string has content extending to EOF.
@@ -285,7 +285,7 @@ mod tests {
             let mut lexer = TestLexer::new(input);
             assert!(!scanner.scan(&mut lexer, DELIMITER), "{input:?}");
             assert_eq!(lexer.position, consumed, "{input:?}");
-            // Failed scans retain partial state; the runtime restores it.
+            // Failed scans retain partial state. The runtime restores it.
             assert_eq!(scanner.delimiter_length, consumed, "{input:?}");
             assert!(lexer.marks().is_empty());
         }

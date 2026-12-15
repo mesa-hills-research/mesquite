@@ -1,4 +1,5 @@
-//! The Markdown block scanner, translated from tree-sitter-markdown/src/scanner.c.
+//! A Rust translation of the Markdown block scanner in
+//! `tree-sitter-markdown/src/scanner.c`.
 
 use std::sync::OnceLock;
 
@@ -174,8 +175,9 @@ const STATE_MATCHING: u8 = 1;
 const STATE_WAS_SOFT_LINE_BREAK: u8 = 1 << 1;
 const STATE_CLOSE_BLOCK: u8 = 1 << 4;
 
-/// C's Block enum is serialized as native-endian, four-byte integers. Keep the
-/// numeric representation: list-marker arithmetic can produce unnamed values.
+/// A four-byte integer in native byte order matching C's serialized Block enum.
+/// Keep the numeric representation because list marker arithmetic can produce
+/// values without a name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Block(u32);
 
@@ -207,8 +209,8 @@ const COLUMN: usize = 3;
 const FENCE_LENGTH: usize = 4;
 const HEADER_SIZE: usize = 5;
 const INLINE_BLOCKS: usize = 4;
-/// The most open blocks a snapshot holds: as many as fit in the runtime's buffer after
-/// the header (254).
+/// The maximum number of open blocks in a snapshot. The runtime's buffer fits
+/// 254 blocks after the header.
 const SERIALIZED_BLOCKS: usize = (SERIALIZATION_BUFFER_SIZE - HEADER_SIZE) / 4;
 const CONTENT_LINE: u8 = 1;
 const CONTENT_SOFT: u8 = 1 << 1;
@@ -221,19 +223,21 @@ const SCAN_TEXT: u8 = CONTENT_LINE | CONTENT_SOFT | CONTENT_EOF;
 const SCAN_CODE: u8 = CONTENT_LINE | CONTENT_BACKTICK;
 const SCAN_BLOCK_LINE: u8 = CONTENT_LINE;
 const SCAN_TABLE_LINE: u8 = CONTENT_LINE | CONTENT_TABLE | CONTENT_EOF;
-// Classification sentinel only; dynamic scans clear scan_context instead.
+// This sentinel is for classification only. Dynamic scans clear scan_context
+// instead.
 const SCAN_DYNAMIC: u8 = 1 << 7;
 const SIMULATING: u8 = 1 << 7;
 
 pub(crate) struct Scanner {
-    // A header and four native-endian blocks: all snapshots small enough for
-    // the runtime's short external-token state stay inline here as well.
+    // The header and four blocks in native byte order fit inline. This covers
+    // every snapshot small enough for the runtime's short external token state.
     snapshot: [u8; HEADER_SIZE + 4 * INLINE_BLOCKS],
     spilled_blocks: Vec<[u8; 4]>,
-    // 0..=4 is the inline block count; 5 means use spilled_blocks.len().
+    // Values 0..=4 give the inline block count. For 5 use spilled_blocks.len().
     inline_count: u8,
-    // Transient content flags in bits 0..7; C's simulation flag in bit 7.
-    // Neither is serialized. An external scan selects flags and clears simulation.
+    // Bits 0..7 hold temporary content flags and bit 7 holds C's simulation
+    // flag. Neither is serialized. An external scan selects the flags and
+    // clears the simulation flag.
     scan_context: u8,
     modes: &'static ModeSymbols,
     // The hottest row is held directly to avoid a dependent modes-table load
@@ -280,9 +284,9 @@ fn is_punctuation(c: i32) -> bool {
     matches!(c as u8, b'!'..=b'/' | b':'..=b'@' | b'['..=b'`' | b'{'..=b'~')
 }
 
-// All 47 real flags fit below this sentinel. Content-only token sets share
-// a small dispatcher; paragraph-interruption lookahead and closing fences use
-// compile-time flags. The complete block scanner handles the remaining sets.
+// All 47 real flags fit below this sentinel. Content-only token sets share a
+// small dispatcher. Paragraph interruption lookahead and closing fences use
+// compile-time flags. The full block scanner handles the rest.
 const DYNAMIC_SYMBOLS: u64 = u64::MAX;
 const TEXT_SYMBOLS: u64 = (1 << LINE_ENDING) | (1 << SOFT_LINE_ENDING) | (1 << TOKEN_EOF);
 const CODE_SYMBOLS: u64 =
@@ -379,9 +383,10 @@ impl EncodedSymbols {
     #[inline(never)]
     fn new(flags: &[bool; 47]) -> Self {
         let mask = pack_flags(flags);
-        // None of these validity flags is read in a content-only scan.
-        // NO_INDENTED_CHUNK matters only with INDENTED_CHUNK_START, which
-        // makes the classification dynamic. The other three are never read.
+        // Content-only scans ignore these flags. The scanner checks
+        // NO_INDENTED_CHUNK only when INDENTED_CHUNK_START is valid. That
+        // token requires dynamic classification. The scanner never checks the
+        // validity of the other three tokens.
         let ignored = (1 << BLOCK_CLOSE)
             | (1 << BLOCK_CONTINUATION)
             | (1 << ERROR)
@@ -459,8 +464,8 @@ impl ExternalScanner for Scanner {
     }
 
     fn serialize(&mut self, buffer: &mut [u8]) -> usize {
-        // Fixed-size copies keep these frequent, shallow snapshots inlined;
-        // a variable-length copy would call memcpy even for the five-byte state.
+        // Fixed-size copies keep these frequent, shallow snapshots inline. A
+        // variable-length copy would call memcpy even for the five-byte state.
         if self.inline_count == 0 {
             buffer[..5].copy_from_slice(&self.snapshot[..5]);
             return 5;
@@ -532,11 +537,14 @@ pub(crate) fn create() -> Box<dyn ExternalScanner> {
     })
 }
 
-/// A scan-local copy of C's `TSLexer.lookahead` field. All tests of the current
-/// character (including column accounting and recursive paragraph lookahead)
-/// share one trait call. The plain table-header run keeps this cache in a local
-/// instead, refreshing it on exit before returning to the scanner's helpers.
-/// Keep this concrete in the helpers so cached reads do not use dynamic dispatch.
+/// A local copy of C's `TSLexer.lookahead` field for one scan. All tests of the
+/// current character share a single trait call, including column tracking and
+/// recursive paragraph lookahead.
+///
+/// The loop over plain table header text uses a local variable instead. It
+/// refreshes the cache on exit before returning to the scanner's helpers. Keep
+/// the type concrete in those helpers to avoid dynamic dispatch on cached
+/// reads.
 struct ScanLexer<'a> {
     inner: &'a mut dyn Lexer,
     lookahead: i32,
@@ -573,9 +581,9 @@ impl<'a> ScanLexer<'a> {
     }
 }
 
-// A conservative low-six-bit filter: false positives (including ASCII aliases
-// such as 'j' for '*') go through full-code-point dispatch. A register bit test
-// avoids a character-table load in the common text rejection path.
+// Test the low six bits in a register to reject ordinary text without a
+// character table lookup. Check the full code point on a hit. Even ASCII can
+// give false positives because 'j' and '*' have the same low six bits.
 const TEXT_ACTIVE: u64 = {
     let chars = [0, b'\t', b'\n', b'\r', b' ', b'*', b'_', b'`', b'~'];
     let mut mask = 0;
@@ -602,9 +610,9 @@ const CONTENT_AFTER_SPACE: [u8; 128] = {
     active
 };
 
-// Use seven bits for header runs: ASCII letters must not interrupt this hot
-// loop. Unicode aliases may end a run, but the outer loop compares full code
-// points, consumes each alias normally, and resumes the run.
+// Use seven bits for header runs so ASCII letters don't interrupt the loop. A
+// Unicode alias can end a run, but the outer loop checks full code points,
+// consumes the alias normally, and resumes the run.
 const TABLE_HEADER_BOUNDARY: [bool; 128] = {
     let mut boundary = [false; 128];
     boundary[0] = true;
@@ -628,10 +636,10 @@ impl Scanner {
             (self.scan_context & !SIMULATING) | if simulate { SIMULATING } else { 0 };
     }
 
-    // Keep ordinary text rejection in the external entry: it needs no cached
-    // lexer on the stack, validity slice, or delimiter-dispatch frame. C's star,
-    // underscore and fence attempts still advance even when their tokens are
-    // invalid, so those characters must always reach the full scanner.
+    // Reject ordinary text at the external entry point to avoid a stack frame
+    // for delimiter dispatch, a cached lexer on the stack, or a validity slice.
+    // Pass stars, underscores, and fences to the full scanner. C advances on
+    // those characters even when their tokens are invalid.
     #[inline(always)]
     fn scan_content(&mut self, lexer: &mut dyn Lexer) -> bool {
         let lookahead = lexer.lookahead();
@@ -653,8 +661,9 @@ impl Scanner {
             self.snapshot[INDENTATION] = self.snapshot[INDENTATION].wrapping_add(1);
             lexer.advance(false);
             lookahead = lexer.lookahead();
-            // EOF is only recognized before indentation; this filter excludes
-            // NUL as well as ordinary content after the initial space.
+            // The scanner recognizes EOF only before indentation, so this
+            // filter excludes both NUL and ordinary content after the first
+            // space.
             if CONTENT_AFTER_SPACE[lookahead as usize & 127] == 0 {
                 return false;
             }
@@ -774,10 +783,11 @@ impl Scanner {
     #[cold]
     fn serialize_spilled(&self, buffer: &mut [u8]) -> usize {
         buffer[..HEADER_SIZE].copy_from_slice(&self.snapshot[..HEADER_SIZE]);
-        // Not in C, which writes past the end of the buffer from 255 open blocks on.
-        // The snapshot keeps the outermost blocks that fit and caps the matched count
-        // at their number, so the restored scanner has a consistent, shallower stack:
-        // it closes the blocks it kept, and the parser recovers from the rest.
+        // C writes past the buffer at 255 or more open blocks. Mesquite instead
+        // saves only the outermost blocks that fit and limits the matched count
+        // to the number saved. This restores a consistent but shallower stack.
+        // The scanner closes the saved blocks and the parser recovers from the
+        // rest.
         let kept = &self.spilled_blocks[..self.spilled_blocks.len().min(SERIALIZED_BLOCKS)];
         if kept.len() < self.spilled_blocks.len() {
             buffer[MATCHED] = buffer[MATCHED].min(SERIALIZED_BLOCKS as u8);
@@ -839,8 +849,8 @@ impl Scanner {
     }
 
     fn pop_block(&mut self) {
-        // The inline prefix is retained while spilled: these immutable entries
-        // are still correct when the stack becomes shallow again.
+        // Keep the inline prefix while the stack has spilled. Those entries are
+        // immutable, so they remain valid when the stack shrinks again.
         if self.inline_count <= INLINE_BLOCKS as u8 {
             self.inline_count = self.inline_count.saturating_sub(1);
         } else {
@@ -871,7 +881,7 @@ impl Scanner {
         }
     }
 
-    /// Advance while tracking a column modulo four for tab expansion.
+    /// Advances the lexer and tracks the column modulo four for tab expansion.
     fn advance(&mut self, lexer: &mut ScanLexer<'_>) -> u8 {
         let size = if lexer.lookahead() == i32::from(b'\t') {
             let size = 4 - self.snapshot[COLUMN];
@@ -885,8 +895,8 @@ impl Scanner {
         size
     }
 
-    // Most scanner calls are not at whitespace. Keep their dispatch small:
-    // only set up the column/indentation loop when there is a run to consume.
+    // Most scans start outside whitespace. Keep dispatch small by setting up
+    // the column and indentation loop only for a run of whitespace.
     #[inline]
     fn consume_indentation(&mut self, lexer: &mut ScanLexer<'_>) {
         if is_space(lexer.lookahead()) {
@@ -1025,8 +1035,8 @@ impl Scanner {
         false
     }
 
-    /// After discounting the required space after a marker, choose the list
-    /// content's indentation, leaving any indented-code whitespace unused.
+    /// Computes the indentation of list content after subtracting the required
+    /// space after the marker. Leaves whitespace for indented code unused.
     fn list_extra_indentation(&mut self, extra_indentation: u8) -> u8 {
         let mut extra = extra_indentation - 1;
         if extra <= 3 {
@@ -1202,8 +1212,8 @@ impl Scanner {
         false
     }
 
-    /// The metadata branches for `+++` and `---` have identical line scanning.
-    /// Called at the newline after the opening marker (never at EOF).
+    /// Scans metadata lines the same way for `+++` and `---`. Call at the
+    /// newline after the opening marker, never at EOF.
     fn parse_metadata_body(
         &mut self,
         lexer: &mut ScanLexer<'_>,
@@ -1738,11 +1748,12 @@ impl Scanner {
                     }
                 }
                 _ => {
-                    // Plain header text (including spaces once a cell has
-                    // content) needs neither escape/pipe tests nor tab expansion.
-                    // Keep its column in a register until the run ends. Wrapping
-                    // u32 addition followed by modulo four is equivalent to C's
-                    // per-character modulo four, even for very long lines.
+                    // Plain header text needs no escape or pipe checks and no
+                    // tab expansion. This includes spaces once the cell has
+                    // content. Keep the column in a register until the run
+                    // ends. Wrapping u32 addition followed by modulo four
+                    // matches C's per-character modulo four even on very long
+                    // lines.
                     ending_pipe = false;
                     let (column, lookahead) =
                         Self::consume_plain_header(lexer.inner, self.snapshot[COLUMN]);
@@ -2200,8 +2211,9 @@ mod tests {
             assert!(!scanner.scan(&mut lexer, text));
             assert!(lexer.events.is_empty());
         }
-        // A mutable array with the same initial bytes must not be cached by
-        // address: changing it to request an error must be observed next time.
+        // Don't cache a mutable array by address even if its initial bytes
+        // match. If it changes to request an error, the next scan must see the
+        // change.
         let mut foreign = TEXT_FLAGS;
         assert!(!scanner.scan(&mut TestLexer::new("word"), &foreign));
         foreign[TRIGGER_ERROR] = true;
@@ -2681,7 +2693,8 @@ mod tests {
 
     #[test]
     fn snapshots_keep_the_outermost_blocks_that_fit_the_buffer() {
-        // C writes 5 + 4 * blocks bytes into its 1,024-byte buffer: 255 blocks overflow.
+        // C writes 5 + 4 * blocks bytes, so 255 blocks overflow its 1,024-byte
+        // buffer.
         for count in [254u32, 255, 256, 300, 1000] {
             let mut scanner = Scanner::with_blocks((0..count).map(|i| Block(i % 20)));
             let header = [STATE_MATCHING, u8::MAX, 2, 3, 4];
@@ -2970,10 +2983,10 @@ mod tests {
 
     #[test]
     fn table_header_runs_preserve_columns_at_eof_and_embedded_nul() {
-        // No delimiter row: all of these attempts must fail after consuming the
-        // complete header, with the exact column C leaves behind on failure.
-        // Include long runs, trailing spaces/pipes, tabs, escapes, embedded NUL,
-        // and wide characters whose low byte is punctuation in C.
+        // Without a delimiter row, each attempt must consume the entire header
+        // and fail at exactly the column C leaves on failure. Include long
+        // runs, trailing spaces and pipes, tabs, escapes, embedded NUL, and
+        // wide characters whose low byte is punctuation in C.
         let alphabet = [
             'a', ' ', '\t', '|', '\\', '\0', 'é', '!', '\u{100}', '\u{109}', '\u{10a}', '\u{10d}',
             '\u{15c}', '\u{17c}', '\u{2009}',

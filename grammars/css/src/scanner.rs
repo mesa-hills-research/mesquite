@@ -1,4 +1,4 @@
-//! The CSS external scanner, translated from `src/scanner.c`.
+//! A Rust translation of the external CSS scanner in `src/scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer};
 
@@ -23,9 +23,9 @@ fn at_eof(lexer: &dyn Lexer, lookahead: i32) -> bool {
     lookahead == 0 && lexer.eof()
 }
 
-// Most characters in a property value or pseudo selector do not affect the
-// colon lookahead. Outside comments, '*' is also ordinary: comment contents
-// are handled separately, so this table needs only the outside delimiters.
+// Most characters in a property value or pseudo selector don't affect the colon
+// lookahead. Outside comments, '*' is ordinary too. A separate loop handles
+// comment contents, so this table needs only the outside delimiters.
 const PSEUDO_SPECIAL: [bool; 128] = {
     let mut result = [false; 128];
     result[0] = true;
@@ -36,12 +36,13 @@ const PSEUDO_SPECIAL: [bool; 128] = {
     result
 };
 
-// Only called after the opening "/*", with lookahead still on '*'. None
-// means the comment closed with lookahead on '/'; Some carries the scanner's
-// result on a terminator or EOF. C deliberately stops at ';' and '}' even
-// within a comment, and skips inspecting the second character after '*'.
-// Inline this loop so the lexer callbacks can share the caller's registers,
-// without carrying an in_comment flag through ordinary selector/value text.
+// Call only after the opening /* while lookahead is still on '*'. None means
+// the comment closed with lookahead on '/'. Some contains the scanner's result
+// on a terminator or EOF. C stops at ';' or '}' even inside a comment and skips
+// inspecting the second character after '*'.
+//
+// Inline this loop so the lexer callbacks can share the caller's registers
+// without carrying an in_comment flag through ordinary selector and value text.
 #[inline(always)]
 fn scan_comment(lexer: &mut dyn Lexer) -> Option<bool> {
     let mut lookahead = 0x2a;
@@ -78,7 +79,8 @@ impl ExternalScanner for Scanner {
         // Unlike C's field access, lookahead is a dynamic call. Cache it until
         // advancing, including across mark_end and result_symbol updates.
         let mut lookahead = lexer.lookahead();
-        // Both token branches may test the initial character; classify it once.
+        // Both token branches may test the initial character, so classify it
+        // once.
         let mut space = is_space(lookahead);
         if space && valid_symbols[DESCENDANT_OP] {
             lexer.set_result_symbol(DESCENDANT_OP as u16);
@@ -135,12 +137,12 @@ impl ExternalScanner for Scanner {
                 lexer.mark_end();
                 lexer.set_result_symbol(PSEUDO_CLASS_SELECTOR_COLON as u16);
 
-                // A brace indicates a pseudo class; a semicolon indicates a
-                // property. Preserve C's advance-before-inspection order and
-                // its unconditional semicolon/closing-brace loop terminators,
-                // even while inside a comment.
-                // The first character after ':' and the second character of
-                // each comment delimiter are only tested for loop termination.
+                // A brace indicates a pseudo class and a semicolon indicates a
+                // property. As in C, advance before inspecting a character. A
+                // semicolon or closing brace always ends the loop, even in a
+                // comment. Test the first character after ':' and the second
+                // character of each comment delimiter only for loop
+                // termination.
                 'check_end: loop {
                     if matches!(lookahead, 0x3b | 0x7d) {
                         return false;
@@ -506,9 +508,9 @@ mod tests {
         }
     }
 
-    // The C pseudo-class branch's original control flow, with cached lookahead
-    // and EOF calls suppressed only where the Lexer contract implies !eof().
-    // Keep this independent of the rotated loop and its ASCII dispatch table.
+    // Follow the original C pseudo-class branch. Cache lookahead and skip EOF
+    // calls only when the Lexer contract implies !eof(). Keep this independent
+    // of the rotated loop and its ASCII dispatch table.
     fn reference_pseudo_class(lexer: &mut dyn Lexer) -> bool {
         let lookahead = lexer.lookahead();
         reference_pseudo_class_from(lexer, lookahead)
@@ -589,7 +591,7 @@ mod tests {
     #[test]
     fn comment_loop_preserves_c_control_flow() {
         // Start inside a comment so the exhaustive short inputs exercise
-        // star runs, skipped delimiter characters and comment exit/re-entry,
+        // star runs, skipped delimiter characters, and comment exit/re-entry,
         // rather than spending most cases outside the comment branch.
         let alphabet = [0, 0x2a, 0x2f, 0x3b, 0x78, 0x7b, 0x7d, 0x100, -1];
         for length in 0..=5 {
@@ -666,8 +668,8 @@ mod tests {
     #[test]
     fn flag_and_whitespace_dispatch_preserve_c_control_flow() {
         // Exhaust short inputs for all flag combinations, including disabled
-        // and recovery scans. The alphabet exercises both C whitespace and
-        // non-C Unicode whitespace, selector prefixes, punctuation and NUL.
+        // and recovery scans. The alphabet covers C whitespace, non-C Unicode
+        // whitespace, selector prefixes, punctuation, and NUL.
         let alphabet = [
             0, 0x09, 0x0b, 0x0d, 0x20, 0x2a, 0x2f, 0x3a, 0x3b, 0x41, 0x5f, 0x7b, 0x7d, 0xa0,
             0x2028, -1,

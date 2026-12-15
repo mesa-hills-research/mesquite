@@ -1,4 +1,5 @@
-//! Query construction/accessors and cursor setup/state preparation (query.c).
+//! Query construction and accessors, cursor setup, and state preparation
+//! (query.c).
 use super::*;
 use crate::{
     clock::{clock_after, clock_now, clock_null, duration_from_micros, duration_to_micros},
@@ -388,9 +389,10 @@ pub(crate) fn ts_query_cursor__first_in_progress_capture(
     first_in_progress_capture(cursor, true)
 }
 
-// `include_definite == false` corresponds to C's NULL is_definite out-parameter:
-// guaranteed states are not eviction candidates. Both modes consume captures
-// that end at/before the range start, and therefore require a mutable execution.
+// Setting `include_definite` to false corresponds to passing NULL for C's
+// is_definite output parameter. Guaranteed states are then ineligible for
+// eviction. Both modes consume captures that end at or before the range start,
+// so both need mutable access to the execution.
 fn first_in_progress_capture(
     cursor: &mut QueryExecution<'_, '_>,
     include_definite: bool,
@@ -557,11 +559,11 @@ pub(crate) fn ts_query_cursor__add_state(
     );
 }
 
-// This is the execution's only capture_list_pool_acquire call site. Record the
-// pool's full slot count in config.allocated_capture_list_count immediately after
-// acquisition, even when a returned u16 id is NONE or truncated. Do not defer
-// persistence to a destructor: a new execution can start after the old iterator's
-// last use but before its lexical scope ends.
+// The execution calls capture_list_pool_acquire only here. Immediately record
+// the pool's full slot count in config.allocated_capture_list_count even if the
+// returned u16 ID is NONE or truncated. Don't wait for a destructor. A new
+// execution can begin after the old iterator's last use but before its lexical
+// scope ends.
 pub(crate) fn ts_query_cursor__prepare_to_capture<'a, 'query, 'tree: 'query>(
     cursor: &'a mut QueryExecution<'query, 'tree>,
     state: &mut QueryState,

@@ -1,4 +1,4 @@
-//! The JavaScript external scanner, translated from `src/scanner.c`.
+//! A Rust translation of JavaScript's external scanner in `src/scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer};
 
@@ -65,16 +65,16 @@ fn scan_template_chars(lexer: &mut dyn Lexer) -> bool {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WhitespaceResult {
-    /// Semicolon is illegal: a syntax error occurred.
+    /// A syntax error rules out a semicolon.
     Reject,
-    /// Unclear if a semicolon will be legal; continue scanning.
+    /// A semicolon might still be legal. Continue scanning.
     NoNewline,
-    /// Semicolon is legal, assuming a comment was encountered.
+    /// A semicolon is legal if the scanner encountered a comment.
     Accept,
 }
 
-/// If `consume` is false, only consume enough to check whether a comment
-/// indicates that a semicolon is legal.
+/// Scans whitespace and comments. If `consume` is false, scan only far enough
+/// to tell whether a comment makes a semicolon legal.
 fn scan_whitespace_and_comments(
     lexer: &mut dyn Lexer,
     scanned_comment: &mut bool,

@@ -1,4 +1,5 @@
-//! The Kotlin grammar's stateless external scanner, translated from `scanner.c`.
+//! A Rust translation of the Kotlin grammar's stateless external scanner in
+//! `scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer};
 
@@ -17,9 +18,10 @@ const DOLLAR: usize = 10;
 
 const MAX_WORD_SIZE: usize = 16;
 
-/// The C scanner reads `TSLexer.lookahead` directly. Cache that field locally so
-/// repeated tests at one position do not dispatch through `dyn Lexer` each time.
-/// Only `advance` changes it; marks and result-symbol updates leave it intact.
+/// A cursor with a local copy of `TSLexer.lookahead`. C reads this field
+/// directly. Caching it avoids repeated calls through `dyn Lexer` at the same
+/// position. Only `advance` changes it. Marks and result symbol updates leave
+/// it intact.
 struct Cursor<'a> {
     lexer: &'a mut dyn Lexer,
     lookahead: i32,
@@ -120,8 +122,9 @@ fn scan_semi_keyword(lexer: &mut Cursor<'_>) -> SemiWord {
     }
 }
 
-/// `None` means that the C multiline-string loop reached EOF and fell through
-/// to the other token scanners, rather than returning a string-content token.
+/// Scans a multiline string. Returns `None` when the C loop would reach EOF and
+/// fall through to the other token scanners instead of returning string
+/// content.
 fn scan_multiline_string(lexer: &mut Cursor<'_>) -> Option<bool> {
     let mut did_advance = false;
     lexer.set_result_symbol(MULTILINE_STRING_CONTENT as u16);
@@ -163,8 +166,8 @@ fn scan_multiline_string(lexer: &mut Cursor<'_>) -> Option<bool> {
     None
 }
 
-/// Enter at C's `continue_not_is_from_semi` label, after consuming `!`. This
-/// deliberately does not check NOT_IS validity: the semicolon path bypasses it.
+/// Resumes at C's `continue_not_is_from_semi` label after consuming `!`. Skip
+/// the NOT_IS validity check because the semicolon path bypasses it.
 fn scan_not_is_tail(lexer: &mut Cursor<'_>) -> Option<bool> {
     if lexer.lookahead() == i32::from(b'i') {
         lexer.advance(false);
@@ -178,8 +181,8 @@ fn scan_not_is_tail(lexer: &mut Cursor<'_>) -> Option<bool> {
     None
 }
 
-// These short fallthrough checks mirror C's goto labels. Keep them in the
-// caller: most external scans reject a token without reaching a scanning loop.
+// These short fallthrough checks match C's goto labels. Keep them in the caller
+// because most external scans reject a token before reaching a scanning loop.
 #[inline(always)]
 fn scan_in_and_rest(lexer: &mut Cursor<'_>, valid_symbols: &[bool]) -> bool {
     if valid_symbols[IN] && lexer.lookahead() == i32::from(b'i') {
@@ -194,7 +197,7 @@ fn scan_in_and_rest(lexer: &mut Cursor<'_>, valid_symbols: &[bool]) -> bool {
     scan_q_dot_and_comment(lexer, valid_symbols)
 }
 
-/// C's `q_dot_from_semi` label, including fallthrough into `comment`.
+/// Handles C's `q_dot_from_semi` case and its fallthrough into `comment`.
 #[inline(always)]
 fn scan_q_dot_and_comment(lexer: &mut Cursor<'_>, valid_symbols: &[bool]) -> bool {
     if valid_symbols[Q_DOT] {
@@ -217,7 +220,8 @@ fn scan_q_dot_and_comment(lexer: &mut Cursor<'_>, valid_symbols: &[bool]) -> boo
     scan_comment(lexer, valid_symbols)
 }
 
-/// C's `comment` label. BLOCK_COMMENT validity is intentionally not tested.
+/// Implements C's `comment` label and deliberately skips the BLOCK_COMMENT
+/// validity check.
 #[inline(always)]
 fn scan_comment(lexer: &mut Cursor<'_>, valid_symbols: &[bool]) -> bool {
     if valid_symbols[DOLLAR] {
@@ -227,8 +231,8 @@ fn scan_comment(lexer: &mut Cursor<'_>, valid_symbols: &[bool]) -> bool {
     if lexer.lookahead() != i32::from(b'/') {
         return false;
     }
-    // This is terminal: every caller immediately returns the result, so the
-    // body can own its lookahead cache instead of writing back into this one.
+    // Every caller returns this result immediately, so the body can use its own
+    // lookahead cache without writing back to this one.
     scan_comment_body(lexer.lexer)
 }
 
@@ -346,8 +350,8 @@ fn scan_semi_word(lexer: &mut Cursor<'_>, valid_symbols: &[bool]) -> bool {
     word == SemiWord::Other
 }
 
-/// The switch after a newline. A loop replaces the annotation branch's goto
-/// back to `_switch`, without repeating the semicolon's initial mark_end.
+/// Handles the switch after a newline. A loop replaces the annotation branch's
+/// goto back to `_switch` without repeating the semicolon's initial mark_end.
 fn scan_after_newline(lexer: &mut Cursor<'_>, valid_symbols: &[bool]) -> bool {
     loop {
         match lexer.lookahead() {
@@ -407,9 +411,10 @@ fn scan_after_newline(lexer: &mut Cursor<'_>, valid_symbols: &[bool]) -> bool {
             0x40 => {
                 // '@'
                 if valid_symbols[CONSTRUCTOR] {
-                    // The eof checks here and below are not in C, which loops forever
-                    // on an annotation at the end of the input: the lookahead is then
-                    // 0, neither a space nor a newline, and advancing stays put.
+                    // C loops forever on an annotation at the end of the input.
+                    // Lookahead stays at 0 (neither a space nor a newline) and
+                    // advancing doesn't move the lexer. The eof checks here and
+                    // below stop that loop.
                     while !is_space(lexer.lookahead()) && !lexer.eof() {
                         lexer.advance(true);
                     }
@@ -516,7 +521,8 @@ fn scan_semi(lexer: &mut Cursor<'_>, valid_symbols: &[bool]) -> bool {
     scan_after_newline(lexer, valid_symbols)
 }
 
-/// C's payload is NULL; no state is retained between calls.
+/// A stateless scanner. C uses a NULL payload and retains no state between
+/// calls.
 pub(crate) struct Scanner;
 
 impl ExternalScanner for Scanner {
@@ -701,8 +707,9 @@ mod tests {
 
     #[test]
     fn annotation_at_end_of_input_ends_the_scan() {
-        // C loops forever on these: an annotation after a newline, cut off by the end
-        // of the input, while a constructor or a property accessor may follow.
+        // C loops forever if the input ends during an annotation after a
+        // newline and the grammar allows a constructor or property accessor to
+        // follow.
         for (input, tokens) in [
             ("\n@", &[SEMI, CONSTRUCTOR][..]),
             ("\n@Inject", &[SEMI, CONSTRUCTOR]),
@@ -876,7 +883,8 @@ mod tests {
 
     #[test]
     fn semicolon_words_modifiers_and_accessors() {
-        // The prefix is exactly what is inspected; the token's mark remains 0.
+        // The scanner inspects exactly the prefix and leaves the token's mark
+        // at 0.
         for (input, extra_valid, success, prefix) in [
             ("\nelse x", vec![], false, "\nelse "),
             ("\nelse -> x", vec![], true, "\nelse -"),

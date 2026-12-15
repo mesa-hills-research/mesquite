@@ -1,10 +1,10 @@
-//! The stateless TypeScript/TSX external scanner, translated from
+//! A Rust translation of the stateless TypeScript and TSX external scanner in
 //! `typescript/src/scanner.c` and `common/scanner.h`.
 
 use tree_sitter_language::{ExternalScanner, Lexer};
 
-// External token indices, in the order of the C TokenType enum. The final token
-// (ERROR_RECOVERY, index 9) is not inspected by this scanner.
+// These indices follow the order of the C TokenType enum. The scanner ignores
+// the last token (ERROR_RECOVERY at index 9).
 const AUTOMATIC_SEMICOLON: usize = 0;
 const TEMPLATE_CHARS: usize = 1;
 const TERNARY_QMARK: usize = 2;
@@ -15,8 +15,9 @@ const REGEX_PATTERN: usize = 6;
 const JSX_TEXT: usize = 7;
 const FUNCTION_SIGNATURE_AUTOMATIC_SEMICOLON: usize = 8;
 
-// Character classes as in C's default locale. In particular, iswspace includes
-// vertical tab but not Unicode whitespace, and iswalpha/iswdigit only include ASCII.
+// Use C's default locale for character classes. In particular, iswspace
+// includes vertical tab but excludes non-ASCII whitespace. Both iswalpha and
+// iswdigit accept only ASCII.
 fn is_space(c: i32) -> bool {
     matches!(c, 0x09..=0x0d | 0x20)
 }
@@ -107,8 +108,8 @@ fn scan_automatic_semicolon(
             return true;
         }
         if lexer.lookahead() == i32::from(b'}') {
-            // Do not insert before a typed object pattern, unless a valid binary
-            // operator indicates that this is a ternary expression instead.
+            // Don't insert before a typed object pattern unless a valid binary
+            // operator indicates a ternary expression instead.
             loop {
                 skip(lexer);
                 if !is_space(lexer.lookahead()) {

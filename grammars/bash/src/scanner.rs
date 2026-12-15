@@ -1,8 +1,8 @@
-//! Bash's external scanner, translated from `src/scanner.c`.
+//! A Rust translation of Bash's external scanner in `src/scanner.c`.
 //!
-//! The heredoc strings are byte arrays, not UTF-8: the C scanner truncates each
-//! lookahead to `char`. State restoration intentionally neither truncates the
-//! heredoc stack nor resets the glob fields when given an empty snapshot.
+//! The C scanner truncates each lookahead to `char`, so heredoc strings are
+//! byte arrays rather than UTF-8. Restoring an empty snapshot intentionally
+//! preserves the heredoc stack's depth and leaves the glob fields unchanged.
 
 use tree_sitter_language::{ExternalScanner, Lexer, SERIALIZATION_BUFFER_SIZE};
 
@@ -79,10 +79,12 @@ fn character_class(c: i32) -> u8 {
     CLASSES.get(c as usize).copied().unwrap_or(0)
 }
 
-/// `lookahead` is a field in C, but a virtual call through the Rust lexer.
-/// Keep a scan-local copy, refreshed only when the input position advances, so
-/// the many token/character checks at each position are plain integer reads.
-/// All position-changing operations go through this wrapper; token boundaries,
+/// A lexer wrapper that caches `lookahead` for one scan. C reads this field
+/// directly, but the Rust lexer uses a virtual call. Refreshing the copy only
+/// when the input advances makes repeated token and character checks plain
+/// integer reads.
+///
+/// All changes to the input position go through this wrapper. Token boundaries,
 /// columns, and EOF queries still use the original lexer callbacks.
 struct ScannerLexer<'a> {
     inner: &'a mut dyn Lexer,
@@ -213,7 +215,8 @@ impl<'a> ScannerLexer<'a> {
     }
 
     fn eof(&self) -> bool {
-        // Nonzero lookahead rules out EOF; zero still needs the NUL/EOF query.
+        // Nonzero lookahead rules out EOF. On zero we still need to distinguish
+        // NUL from EOF.
         self.lookahead == 0 && self.inner.eof()
     }
 }
@@ -257,7 +260,8 @@ impl Heredoc {
         self.started = false;
         self.allows_indent = false;
         self.delimiter.clear();
-        // C leaves current_leading_word alone; the next identifier scan clears it.
+        // C leaves current_leading_word intact until the next identifier scan
+        // clears it.
     }
 
     fn scan_start(&mut self, lexer: &mut ScannerLexer<'_>) -> bool {
@@ -295,7 +299,8 @@ impl Heredoc {
     }
 }
 
-/// Consume a POSIX word, approximately, returning its unquoted bytes.
+/// Scans an approximation of a POSIX word and appends its unquoted bytes to
+/// `unquoted_word`.
 fn advance_word(lexer: &mut ScannerLexer<'_>, unquoted_word: &mut Vec<u8>) -> bool {
     let mut empty = true;
     let mut quote = 0;
@@ -841,7 +846,7 @@ impl ExternalScanner for Scanner {
         size
     }
 
-    // Header-only snapshots are common; keep the stack restoration outlined.
+    // Header-only snapshots are common, so keep stack restoration out of line.
     fn deserialize(&mut self, buffer: &[u8]) {
         if let [depth, in_quote, outside_quote, 0] = buffer {
             self.last_glob_paren_depth = *depth;
@@ -893,7 +898,7 @@ impl Scanner {
 }
 
 impl Scanner {
-    // The C labels regex, extglob_pattern, expansion_word and brace_start are
+    // The C labels regex, extglob_pattern, expansion_word, and brace_start are
     // forward-only jumps. These helpers preserve both jumps and fallthrough.
     fn scan_regex(&mut self, lexer: &mut ScannerLexer<'_>, valid: &ValidSymbols) -> bool {
         if (valid[REGEX] || valid[REGEX_NO_SLASH] || valid[REGEX_NO_SPACE])
@@ -1809,7 +1814,7 @@ mod tests {
         assert!(!heredoc.scan_end_identifier(&mut ScannerLexer::new(&mut lexer)));
         assert_eq!(lexer.position, 0);
 
-        // U+0141 truncates to ASCII A; the original C char buffer behaves this way.
+        // U+0141 truncates to ASCII A just as in the C char buffer.
         heredoc.delimiter.clear();
         assert!(heredoc.scan_start(&mut ScannerLexer::new(&mut TestLexer::new("Ł\n"))));
         assert_eq!(heredoc.delimiter, b"A\0");

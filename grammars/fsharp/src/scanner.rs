@@ -1,8 +1,9 @@
-//! F# external scanner, translated from fsharp/common/scanner.h.
+//! A Rust translation of the F# external scanner in tree-sitter-fsharp's
+//! `common/scanner.h`.
 //!
-//! Indentation and preprocessor stacks retain C's narrow snapshot format.
-//! Lookahead probes intentionally keep their advances (and mark_end calls):
-//! later fallbacks in the same scan observe the position left by failed probes.
+//! The indentation and preprocessor stacks retain C's narrow snapshot format.
+//! Lookahead probes intentionally preserve advances and calls to mark_end so
+//! later fallbacks in the same scan see the position left by a failed probe.
 
 use tree_sitter_language::{ExternalScanner, Lexer, SERIALIZATION_BUFFER_SIZE};
 
@@ -76,7 +77,7 @@ fn skip(lexer: &mut dyn Lexer) {
     lexer.advance(true);
 }
 fn is_word_char(c: i32) -> bool {
-    // ASCII letters/digits, underscore and apostrophe (not Unicode categories).
+    // ASCII letters, digits, '_', and apostrophe (not Unicode categories).
     matches!(c, 97..=122 | 65..=90 | 48..=57 | 95 | 39)
 }
 
@@ -143,7 +144,8 @@ impl Scanner {
     }
 }
 
-// Consume a stray #else through its matching #endif, leaving the final newline.
+// Consume a stray #else through the matching #endif but leave the final
+// newline.
 fn swallow_inactive_region(lexer: &mut dyn Lexer) {
     let mut depth = 1;
     loop {
@@ -200,7 +202,8 @@ fn is_type_application_open_ex(lexer: &mut dyn Lexer, out_saw_newline: &mut bool
             advance(lexer);
             continue;
         }
-        // Spacing and , * . : # ^ / | { } [ ] ` % are type-argument-shaped.
+        // Allow spaces, tabs, and these punctuation marks in type arguments:
+        // , * . : # ^ / | { } [ ] ` %
         if is_word_char(c)
             || matches!(
                 c,
@@ -333,8 +336,9 @@ fn scan_block_comment(lexer: &mut dyn Lexer) -> bool {
         return false;
     }
     advance(lexer);
-    // Replace recursion with a depth counter, retaining each recursive call's
-    // mark_end and its failed-opener advance, including on a non-comment '('.
+    // Use a depth counter instead of recursion. Keep each recursive call's
+    // mark_end and advance past a failed opener even when '(' doesn't start a
+    // comment.
     let mut depth = 1usize;
     loop {
         match lexer.lookahead() {
@@ -2171,7 +2175,7 @@ impl ExternalScanner for Scanner {
     }
 
     fn deserialize(&mut self, buffer: &[u8]) {
-        // Retain allocations: the parser restores snapshots frequently under GLR.
+        // Reuse allocations because GLR parsing restores snapshots frequently.
         self.indents.clear();
         self.indents.push(0);
         self.indent_kinds.clear();
@@ -2325,8 +2329,8 @@ mod tests {
         assert_eq!(scanner.indents, [0, 8, 44]);
         assert_eq!(scanner.preprocessor_indents, [4, 255]);
 
-        // Missing kind bytes default to NORMAL; noncanonical flag bytes are
-        // retained as bytes rather than normalized to bool in snapshots.
+        // Missing kind bytes default to NORMAL. Preserve noncanonical flag
+        // bytes in snapshots instead of normalizing them to bool.
         scanner.deserialize(&[4, 2, 3, 0, 2, 8, 12, INDENT_PAREN]);
         assert_eq!(
             scanner.indent_kinds,
@@ -2517,7 +2521,8 @@ mod tests {
         scanner.multi_dollar_count = 2;
         let mut lexer = TestLexer::new("abc\"\"\"tail");
         assert!(scanner.scan(&mut lexer, &valid(&[MULTI_DOLLAR_TRIPLE_QUOTED_CONTENT])));
-        // In C the multi-dollar branch does NOT mark before probing quotes.
+        // The C multi-dollar branch doesn't mark the end before checking for
+        // quotes.
         assert_eq!(lexer.end, 0);
         assert_eq!(lexer.position, 5);
         assert_eq!(

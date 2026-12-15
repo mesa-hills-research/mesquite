@@ -13,10 +13,10 @@ fn assert_empty_recovery_content(
     let mut parser = Parser::new();
     parser.set_language(&language).unwrap();
 
-    // Check both initial scanner state and reuse after bracket argument/comment
-    // tokens. The scanner starts zeroed and resets both state fields when
-    // there is no previous external token. Zero means BRACKET_ARGUMENT_OPEN,
-    // so recovery can emit content at EOF without an actual opening bracket.
+    // Check a new scanner and one reused after scanning a bracket argument or
+    // comment. The scanner starts at zero and resets both fields when there's
+    // no previous external token. Zero means BRACKET_ARGUMENT_OPEN, so recovery
+    // can emit content at EOF without an opening bracket.
     for preceding_source in [None, Some("message([[value]])"), Some("#[=[comment]=]")] {
         if let Some(preceding_source) = preceding_source {
             let tree = parser.parse(preceding_source, None).unwrap();
@@ -88,9 +88,9 @@ fn assert_empty_recovery_content(
         let previous = error.child(prefix.len() - 1).unwrap();
         assert_eq!(content.parent(), Some(error));
         assert_eq!(content.prev_sibling(), Some(previous));
-        // C's node next-sibling search skips children ending at or before
-        // the target's end. With no intervening whitespace it therefore does
-        // not find this empty token; cursor traversal below still must.
+        // C's next-sibling search skips children that end at or before the
+        // target's end. Without intervening whitespace it misses this empty
+        // token. Cursor traversal below must still find it.
         assert_eq!(
             previous.next_sibling(),
             (previous.end_byte() < content.end_byte()).then_some(content)
@@ -126,9 +126,10 @@ fn incomplete_commands_retain_zero_width_content_at_eof() {
 
 #[test]
 fn incomplete_if_skips_trailing_whitespace_before_empty_content() {
-    // The scanner skips whitespace before emitting its zero-width token. Its
-    // byte and point ranges must start at EOF, not just after the opening `(`.
-    // Only LF advances the row; CR and tabs contribute one byte per column.
+    // The scanner skips whitespace before emitting a zero-width token. The
+    // token's byte and point ranges must start at EOF, not just after the
+    // opening `(`. Only LF advances the row. CR and tabs count as one byte per
+    // column.
     for (source, end) in [
         ("if(\n", Point::new(1, 0)),
         ("if(\r\n", Point::new(1, 0)),
@@ -137,8 +138,8 @@ fn incomplete_if_skips_trailing_whitespace_before_empty_content() {
         ("if( \t\r\n \t", Point::new(1, 2)),
         ("if(\n\n\t", Point::new(2, 1)),
     ] {
-        // Byte-at-a-time reads split CRLF and trailing whitespace across
-        // chunks: the empty token must still start at the true EOF position.
+        // Reading one byte at a time splits CRLF and trailing whitespace across
+        // chunks. The empty token must still start at the true EOF position.
         for chunk_size in [source.len(), 1] {
             assert_empty_recovery_content(
                 source,
@@ -197,8 +198,9 @@ fn incremental_repair_and_undo_restore_empty_recovery_content() {
         let repaired_source = format!("{source}{suffix}");
 
         // The insertion is exactly at the zero-width external token. Repair
-        // must discard it; undo must recreate it from the reset scanner state,
-        // rather than retain the last scanner token or insert a missing node.
+        // must discard that token. Undo must recreate it from the reset scanner
+        // state rather than retain the last scanner token or insert a missing
+        // node.
         for _ in 0..2 {
             tree.edit(&InputEdit {
                 start_byte: source.len(),

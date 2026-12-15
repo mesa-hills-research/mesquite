@@ -3,10 +3,10 @@ use crate::subtree::{
     ts_subtree_total_bytes,
 };
 
-/// C's ReusableNode as the parser keeps it between the calls of one parse: the
-/// child index and byte offset of each node on the cursor's path, from the old
-/// root down. A parse that resumes after a timeout or cancellation rebuilds a
-/// [`ReuseCursor`] from it over the same old tree.
+/// The state of C's ReusableNode between calls during a parse. It stores the
+/// child index and byte offset of each node on the cursor's path from the old
+/// root. After a timeout or cancellation the parser uses this path to rebuild a
+/// [`ReuseCursor`] over the same tree.
 #[derive(Debug, Default)]
 pub(crate) struct ReusableNode {
     path: Vec<PathEntry>,
@@ -19,9 +19,10 @@ struct PathEntry {
     byte_offset: u32,
 }
 
-/// C's ReusableNode during one call of a parse. It borrows the old tree's
-/// nodes, which the parser keeps alive, so moving into, past or out of a node
-/// costs no reference counting. Only a node the parser reuses is retained.
+/// The equivalent of C's ReusableNode during a single parser call. The parser
+/// keeps the old tree alive so the cursor can borrow its nodes. Moving into,
+/// past, or out of a node requires no reference counting. The parser retains
+/// only nodes it reuses.
 #[derive(Debug)]
 pub(crate) struct ReuseCursor<'t> {
     pub stack: Vec<StackEntry<'t>>,
@@ -63,7 +64,7 @@ pub(crate) fn reusable_node_reset(node: &mut ReusableNode, tree: &Subtree) {
 }
 
 impl<'t> ReuseCursor<'t> {
-    /// Takes up the saved position, whose path starts at `root`.
+    /// Resumes at the saved position by following the path from `root`.
     pub(crate) fn resume(root: &'t Subtree, saved: &mut ReusableNode) -> Self {
         let mut stack = Vec::with_capacity(saved.path.len() + 16);
         let mut tree = root;
@@ -85,7 +86,7 @@ impl<'t> ReuseCursor<'t> {
         }
     }
 
-    /// Keeps the position for a later call that resumes this parse.
+    /// Saves the position so a later call can resume this parse.
     pub(crate) fn save(self, saved: &mut ReusableNode) {
         saved.path.clear();
         saved.path.extend(self.stack.iter().map(|entry| PathEntry {

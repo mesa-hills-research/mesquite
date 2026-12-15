@@ -1,4 +1,4 @@
-//! The Lua external scanner, translated from `src/scanner.c`.
+//! A Rust translation of Lua's external scanner in `src/scanner.c`.
 
 use std::ffi::c_char;
 use tree_sitter_language::{ExternalScanner, Lexer};
@@ -10,8 +10,9 @@ const BLOCK_STRING_START: usize = 3;
 const BLOCK_STRING_CONTENT: usize = 4;
 const BLOCK_STRING_END: usize = 5;
 
-/// Cache the current code point across token attempts. Unlike C's direct field
-/// access, `Lexer::lookahead` is a virtual call; only advancing changes its value.
+/// A cursor that caches the current code point across token attempts. C reads a
+/// field directly, but `Lexer::lookahead` is a virtual call. Only advancing
+/// changes its value.
 struct Cursor<'a> {
     lexer: &'a mut dyn Lexer,
     lookahead: i32,
@@ -349,8 +350,9 @@ mod tests {
             &mut lexer,
             &valid(&[BLOCK_STRING_END, BLOCK_COMMENT_END, BLOCK_STRING_START])
         ));
-        // The failed string end consumes ]==; the comment end consumes nothing.
-        // The string start must use the new '[' position, not the original ']'.
+        // The failed string end consumes ']=='. The comment end consumes
+        // nothing. The string start must use the new '[' position rather than
+        // the original ']'.
         assert_eq!(lexer.position, 6);
         assert_eq!(lexer.symbol, BLOCK_STRING_START as u16);
         assert!(lexer.marks().is_empty());

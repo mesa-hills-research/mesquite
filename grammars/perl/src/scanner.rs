@@ -1,6 +1,6 @@
-//! Faithful safe-Rust translation of Perl's external scanner.
-//! Quote nesting and the bounded heredoc FIFO survive scanner snapshots; all
-//! speculative lookahead keeps the C scanner's advance/mark ordering.
+//! A safe Rust translation of Perl's external scanner. Snapshots preserve quote
+//! nesting and the bounded heredoc FIFO. Speculative lookahead keeps advances
+//! and marks in the same order as the C scanner.
 
 mod intuit;
 mod keywords;
@@ -118,8 +118,8 @@ enum HeredocState {
     End,
 }
 
-/// The payload. Inactive FIFO entries deliberately survive deserialize/reset,
-/// just as in C; only live entries are serialized.
+/// The scanner's payload. As in C, inactive FIFO entries deliberately survive
+/// deserialization and reset. Only live entries are serialized.
 #[derive(Default)]
 pub(crate) struct Scanner {
     quotes: Vec<Quote>,
@@ -213,7 +213,7 @@ impl Scanner {
     }
 }
 
-/// Stack-backed scratch space, capped exactly like the C lookahead buffers.
+/// Scratch space on the stack with the same limit as the C lookahead buffers.
 struct Lookahead<const N: usize> {
     bytes: [u8; N],
     len: usize,
@@ -406,10 +406,10 @@ fn heredoc_token_handling(lexer: &mut dyn Lexer) -> bool {
     false
 }
 
-// C ABI snapshot sizes: TSPString is 36 bytes, TSPQuote is 16 (three
-// native-endian i32s, one bool and three padding bytes). The padding is written
-// as zeros. Upstream copies it uninitialized, so its incremental results can
-// vary between processes.
+// In C snapshots TSPString takes 36 bytes and TSPQuote takes 16. TSPQuote
+// contains three i32 values in native byte order, a bool, and three padding
+// bytes. Write zeros for the padding. Upstream copies it uninitialized, so
+// incremental results can vary between processes.
 const MAX_SERIALIZED_QUOTES: usize = (1024 - (1 + 1 + 1 + 8 * (2 + 36) + 1)) / 16;
 
 impl ExternalScanner for Scanner {
@@ -1183,7 +1183,7 @@ impl ExternalScanner for Scanner {
             if lexer.eof() {
                 return false;
             }
-            // Not validity-guarded: intentionally kills inappropriate GLR branches.
+            // Skip the validity check to discard inappropriate GLR branches.
             if c1 == b'<' as i32 && c2 == b'<' as i32 {
                 return heredoc_token_handling(lexer);
             }

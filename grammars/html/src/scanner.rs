@@ -1,4 +1,5 @@
-//! The HTML external scanner, translated from `src/scanner.c` and `src/tag.h`.
+//! A Rust translation of the external HTML scanner in `src/scanner.c` and
+//! `src/tag.h`.
 
 use tree_sitter_language::{ExternalScanner, Lexer, SERIALIZATION_BUFFER_SIZE};
 
@@ -244,12 +245,15 @@ impl<'a> Tag<'a> {
     }
 }
 
-/// Tags are kept in serialization order after a four-byte native-endian count
-/// header: one byte per builtin and a type, length byte, and spelling for
-/// customs. Long names keep their full spelling here; only serialization
-/// truncates them. A sparse index locates custom names when popping, without
-/// imposing an offset word on every builtin. Keeping the header in the same
-/// buffer lets frequent unchanged restores compare just one byte slice.
+/// A stack of tags in serialization order. A four-byte count header in native
+/// byte order precedes the tags. Each built-in tag takes one byte. A custom tag
+/// stores its type, a length byte, and the full name. Only serialization
+/// truncates long names.
+///
+/// A sparse index locates custom names on pop without adding an offset word
+/// to each built-in tag. The scanner often restores an unchanged stack. With
+/// the header in the same buffer, it can check for changes by comparing a
+/// single byte slice.
 #[derive(Debug, PartialEq, Eq)]
 struct TagStack {
     bytes: Vec<u8>,
@@ -257,9 +261,10 @@ struct TagStack {
     depth: usize,
     // Names that require truncation or strncpy's NUL padding on serialization.
     noncanonical_names: usize,
-    // Name/implicit-end scans repeatedly inspect the same parent. Cache its
-    // type so those reads do not decode the packed tail and custom index again.
-    // Push knows the type; pop and restore refresh it after changing the stack.
+    // Scans for names and implicit end tags repeatedly inspect the same parent.
+    // Cache its type to avoid decoding the packed tail and custom index each
+    // time. Push knows the type. Pop and restore refresh it after changing the
+    // stack.
     top_kind: Option<TagType>,
 }
 
@@ -436,11 +441,12 @@ impl TagStack {
     }
 
     fn matches(&self, buffer: &[u8]) -> bool {
-        // A full snapshot is already in our live representation. Comparing it
-        // directly avoids maintaining (and invalidating) a second cached copy.
-        // Long live names have a clamped length byte but retain all bytes. They
-        // are not wire format: their tail can even look like additional tags.
-        // Conservatively rebuild states containing any noncanonical name.
+        // A full snapshot already uses the live representation. Comparing it
+        // directly avoids maintaining and invalidating a second cached copy.
+        // Long names keep all their bytes in memory even when the length byte
+        // is clamped. This isn't the serialized format. A long name's tail can
+        // look like additional tags. To be safe, rebuild any state containing
+        // a noncanonical name.
         if self.noncanonical_names != 0 || self.depth > usize::from(u16::MAX) {
             return false;
         }
@@ -529,8 +535,8 @@ fn scan_long_tag_name<'a>(
     }
 }
 
-// A builtin closing name normally matches its parent. Compare directly while
-// advancing; only a mismatching implicit close needs a collected spelling.
+// A built-in closing name usually matches its parent. Compare as the lexer
+// advances. Only a mismatched implicit close needs the full spelling.
 fn scan_builtin_prefix(lexer: &mut dyn Lexer, expected: &[u8], mut c: i32) -> (usize, i32) {
     for (i, &byte) in expected.iter().enumerate() {
         let normalized = if byte.is_ascii_uppercase() {
@@ -708,10 +714,10 @@ impl Scanner {
             lexer.set_result_symbol(IMPLICIT_END_TAG as u16);
             return true;
         }
-        // Only the exceptional parents in Tag::can_contain inspect the next
-        // tag's type. For every other parent, consume the same complete name
-        // without collecting or classifying it. The advances are still needed
-        // on failure: the runtime records this scan's furthest lookahead.
+        // Only exceptional parents in Tag::can_contain check the next tag's
+        // type. For other parents, consume the complete name without collecting
+        // or classifying it. Advance even on failure because the runtime
+        // records the scan's furthest lookahead.
         if !matches!(
             self.tags.top_kind,
             Some(
@@ -1515,9 +1521,10 @@ mod tests {
     #[test]
     fn long_live_names_cannot_alias_a_different_wire_stack() {
         let mut long_name = [b'X'; 300];
-        // The tail of this live name spells a second CUSTOM header. Together
-        // with the following builtin, it could be mistaken for a custom name
-        // of length 44 if the first name were read at its clamped length 255.
+        // The end of this name in memory looks like a second CUSTOM header.
+        // Reading only the first 255 bytes of the name (its clamped length)
+        // could make that header and the next built-in tag look like a custom
+        // name of length 44.
         long_name[255] = TagType::Custom as u8;
         long_name[256] = 44;
         let mut scanner = Scanner::default();

@@ -1,4 +1,4 @@
-//! Ruby's external scanner, translated from `src/scanner.c`.
+//! A Rust translation of Ruby's external scanner in `src/scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer, SERIALIZATION_BUFFER_SIZE};
 
@@ -35,9 +35,9 @@ const ELEMENT_REFERENCE_BRACKET: usize = 28;
 const SHORT_INTERPOLATION: usize = 29;
 const NONE: usize = 30;
 
-// All recognized source delimiters are ASCII; restored delimiters and kinds
-// are bytes as well. Only nesting_depth needs C's full int width while scanning
-// a token (it is deliberately narrowed only at serialization).
+// All recognized delimiters in the source are ASCII. Restored delimiters and
+// kinds also fit in a byte. Only nesting_depth needs the full width of a C int
+// while scanning a token. Narrow it only when serializing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Literal {
     kind: u8,
@@ -55,17 +55,18 @@ struct Heredoc {
     started: bool,
 }
 
-/// Owned vectors replace C's arrays and their reset/destroy routines.
-/// Leading whitespace is scan-local: C never includes it in a snapshot.
+/// The scanner uses owned vectors instead of C's arrays. They replace the reset
+/// and destroy routines too. Leading whitespace is local to one scan. C never
+/// includes it in a snapshot.
 #[derive(Debug, Default)]
 pub(crate) struct Scanner {
     literal_stack: Vec<Literal>,
     open_heredocs: Vec<Heredoc>,
 }
 
-// C reads lookahead directly from TSLexer. Keep the same value locally so
-// repeated character tests do not each dispatch through the Lexer trait object.
-// Only advance changes lookahead; mark_end and result-symbol updates do not.
+// C reads lookahead directly from TSLexer. Cache it locally to avoid a call
+// through the Lexer trait object on every character test. Only advance changes
+// lookahead. Neither mark_end nor setting the result symbol affects it.
 struct CachedLexer<'a> {
     inner: &'a mut dyn Lexer,
     lookahead: i32,
@@ -125,8 +126,8 @@ fn is_alnum(c: i32) -> bool {
     is_alpha(c) || is_digit(c)
 }
 
-// Classify the C-locale identifier alphabet once per source character.
-// Digits continue a word; letters and '_' start one; uppercase letters choose
+// Classify each identifier character once using the C locale. Letters and '_'
+// can start a word. Digits can only continue one. An uppercase letter selects
 // CONSTANT_SUFFIX instead of IDENTIFIER_SUFFIX.
 fn word_char_kind(c: i32) -> u8 {
     const WORD_CHARS: [u8; 128] = {
@@ -476,9 +477,9 @@ impl Scanner {
         }
     }
 
-    // Once a significant newline has been consumed, line breaks are known
-    // to be valid and no heredoc body can start in this scan. Keep these facts
-    // out of the ordinary whitespace loop's per-character state.
+    // After a significant newline, line breaks are valid and no heredoc body
+    // can start in this scan. A separate loop avoids tracking both conditions
+    // for every character in the ordinary whitespace loop.
     #[inline(always)]
     fn scan_whitespace_after_newline(
         lexer: &mut CachedLexer<'_>,
@@ -617,8 +618,8 @@ impl Scanner {
                     }
                     0x0d | 0x0a | 0x20 | 0x09 => {
                         // '\r', '\n', ' ', '\t'
-                        // Preserve C's zero delimiters in this branch. Where `/`
-                        // is valid, `%` plus whitespace must be an operator.
+                        // Keep C's zero delimiters here. If `/` is valid, `%`
+                        // followed by whitespace must be an operator.
                         if valid_symbols[FORWARD_SLASH] {
                             return false;
                         }
@@ -676,8 +677,8 @@ impl Scanner {
                 }
                 return true;
             }
-            // C stores each code point in a signed char, then promotes it back
-            // to int for this comparison (it does not store UTF-8 here).
+            // C stores each code point as a signed char rather than UTF-8 and
+            // promotes it back to int for this comparison.
             if lexer.lookahead() == i32::from(heredoc.word[position_in_word] as i8)
                 && look_for_heredoc_end
             {
@@ -806,8 +807,8 @@ impl Scanner {
     }
 
     fn scan_cached(&mut self, lexer: &mut CachedLexer<'_>, valid_symbols: &[bool]) -> bool {
-        // The grammar has NONE external tokens. Check that once instead of
-        // bounds-checking each individual token lookup in the scanning paths.
+        // NONE is the number of external tokens in the grammar. Check the
+        // length once instead of checking bounds on every token lookup.
         let valid_symbols: &[bool; NONE] = valid_symbols[..NONE].try_into().unwrap();
         if !valid_symbols[STRING_START] {
             if (valid_symbols[STRING_CONTENT] || valid_symbols[STRING_END])
@@ -822,10 +823,10 @@ impl Scanner {
             }
         }
 
-        // NONE is only a local sentinel in C's whitespace scanner, not an
-        // emitted token. Return an explicit outcome instead of passing that
-        // sentinel through dynamic result-symbol calls on every attempt.
-        // As with C, a failed scan's result symbol is ignored by the parser.
+        // C's whitespace scanner uses NONE as a local sentinel and never emits
+        // it. Return an explicit outcome here to avoid passing NONE through
+        // dynamic result symbol calls on every attempt. As in C, the parser
+        // ignores the result symbol when a scan fails.
         let has_leading_whitespace = match self.scan_whitespace(lexer, valid_symbols) {
             WhitespaceResult::Failed => return false,
             WhitespaceResult::Skipped(has_leading_whitespace) => has_leading_whitespace,
@@ -834,8 +835,8 @@ impl Scanner {
         };
 
         let lookahead = lexer.lookahead();
-        // Identifier characters are disjoint from every operator/delimiter
-        // below. Handle this common case without walking their dispatch first.
+        // Identifier characters can't start any of the operators or delimiters
+        // below. Handle this common case before checking those tokens.
         let word_kind = word_char_kind(lookahead);
         if word_kind >= 2
             && (valid_symbols[HASH_KEY_SYMBOL]
@@ -847,9 +848,9 @@ impl Scanner {
             } else {
                 IDENTIFIER_SUFFIX
             };
-            // The first character was already validated above. Keep lookahead
-            // local throughout the run: neither advance nor lookahead needs to
-            // read the wrapper, so only synchronize it at the suffix boundary.
+            // The first character passed the check above. Keep lookahead local
+            // for the rest of the run. Neither advance nor lookahead needs to
+            // read the wrapper, so update it only at the suffix boundary.
             let mut lookahead;
             loop {
                 lexer.inner.advance(false);
@@ -1128,7 +1129,7 @@ impl ExternalScanner for Scanner {
             && let Some(top) = self.literal_stack.first_mut()
         {
             // Restore an existing one-literal stack in place. This is the common
-            // state between a string's start, content and end tokens. Matching
+            // state between a string's start, content, and end tokens. Matching
             // the entire snapshot also excludes truncated heredoc states.
             *top = Literal {
                 kind,
@@ -1152,7 +1153,7 @@ impl Scanner {
         if self.literal_stack.len() * 5 + 2 >= SERIALIZATION_BUFFER_SIZE {
             return 0;
         }
-        // The trait supplies 1024 bytes; handle shorter caller buffers safely too.
+        // The trait supplies 1024 bytes. Handle shorter buffers safely too.
         if self.literal_stack.len() * 5 + 2 > buffer.len() {
             return 0;
         }
@@ -1194,8 +1195,8 @@ impl Scanner {
 
     #[inline(never)]
     fn deserialize_nonempty(&mut self, buffer: &[u8]) {
-        // Keep the literal allocation and each still-open heredoc's word buffer:
-        // the parser restores a snapshot before every external scan.
+        // The parser restores a snapshot before each external scan. Reuse the
+        // literal allocation and the word buffer of each open heredoc.
         self.literal_stack.clear();
         let mut size = 0;
         let literal_depth = buffer[size];
@@ -1244,8 +1245,9 @@ impl Scanner {
             heredoc.word.extend_from_slice(word);
             size += word_length;
         }
-        // The C scanner asserts this invariant. Invalid/truncated snapshots are
-        // not produced in defined C behavior; reject them without unsafe reads.
+        // The C scanner asserts this invariant. Defined C behavior never
+        // produces invalid or truncated snapshots. Reject them without unsafe
+        // reads.
         if size != buffer.len() {
             self.reset();
         }
@@ -1541,8 +1543,8 @@ mod tests {
         assert_eq!(fast.literal_stack[0].nesting_depth, 255);
         assert_eq!(fast.literal_stack.capacity(), capacity);
 
-        // A seven-byte prefix is not sufficient: both header counts and the
-        // full snapshot length must match before the fixed-size path is used.
+        // A seven-byte prefix alone isn't enough for the fixed-size path. Both
+        // header counts and the full snapshot length must match.
         for snapshot in [
             &[1, 3, b'"', b'"', 1, 1, 1][..],
             &[2, 3, b'"', b'"', 1, 1, 0][..],
@@ -1770,7 +1772,8 @@ mod tests {
                         {
                             return WhitespaceResult::LineBreak;
                         } else if lookahead == i32::from(b'.') {
-                            // A call operator suppresses the break; a range does not.
+                            // A call operator suppresses the break but a range
+                            // doesn't.
                             advance(lexer);
                             if !lexer.eof() && lexer.lookahead() == i32::from(b'.') {
                                 return WhitespaceResult::LineBreak;

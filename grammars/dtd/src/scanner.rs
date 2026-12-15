@@ -1,5 +1,5 @@
-//! DTD's stateless external scanner, translated from `dtd/src/scanner.c`
-//! and the non-`TS_XML` portions of `common/scanner.h`.
+//! A Rust translation of the stateless DTD external scanner in
+//! `dtd/src/scanner.c` and the non-`TS_XML` sections of `common/scanner.h`.
 
 use tree_sitter_language::{ExternalScanner, Lexer};
 

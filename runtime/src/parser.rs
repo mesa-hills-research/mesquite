@@ -65,8 +65,9 @@ pub struct Parser {
     // C's unretained tree-stack pointers, this does not affect Arc uniqueness.
     pub(crate) balance_path: Vec<usize>,
 }
-/// Explicitly passed down the call chain: borrowed callback state cannot outlive
-/// one invocation, even when the parser retains an outstanding parse.
+/// The input and options for one parser call. Passing them explicitly keeps
+/// borrowed callback state within that call even if the parser saves an
+/// unfinished parse.
 pub(crate) struct ParseContext<'a, 'options> {
     pub input: &'a mut dyn Input,
     pub options: ParseOptions<'options>,
@@ -567,8 +568,8 @@ pub(crate) fn ts_parser__lex<const LOGGING: bool>(
                 .map_or(bytes.is_empty(), |state| {
                     ts_external_scanner_state_eq(state, bytes)
                 });
-                // Empty external tokens are allowed only if they change scanner state,
-                // or can advance parsing outside error recovery without being extras.
+                // Accept an empty external token only if it changes scanner state
+                // or can advance parsing outside error recovery without being an extra.
                 if parser.lexer.token_end_position.bytes <= current_position.bytes
                     && !external_scanner_state_changed
                 {
@@ -755,8 +756,9 @@ pub(crate) fn ts_parser__get_cached_token(
     Subtree::Null
 }
 
-/// Updating an unchanged scanner snapshot need not retain and release the
-/// very same Arc. Borrow the head until we know the cache needs a new handle.
+/// Caches the lookahead and borrows the scanner snapshot from the stack head.
+/// If the snapshot hasn't changed, the cache keeps its handle instead of
+/// retaining and releasing the same Arc.
 #[inline(always)]
 fn ts_parser__cache_lookahead(
     parser: &mut Parser,
@@ -788,8 +790,8 @@ pub(crate) fn ts_parser__set_cached_token(
     last_external_token: Subtree,
     token: Subtree,
 ) {
-    // Arguments transfer owning references; callers retain the lookahead and
-    // scanner token when they still need them, instead of retaining again here.
+    // The cache takes ownership of both references. Callers retain the
+    // lookahead and scanner token if they still need them.
     let old_token = std::mem::replace(&mut parser.token_cache.token, token);
     let old_external = std::mem::replace(
         &mut parser.token_cache.last_external_token,
@@ -1010,9 +1012,9 @@ pub(crate) fn ts_parser__select_children(
     left: &Subtree,
     children: &[Subtree],
 ) -> bool {
-    // C builds a non-owning header at the end of its scratch array. Rust owns
-    // these temporary child handles. A few fit in the node itself, and more go
-    // in the scratch Vec, whose allocation is recovered for reuse.
+    // C builds a non-owning header at the end of its scratch array. Rust
+    // owns the temporary child handles. Short lists fit in the node itself.
+    // Longer ones use the scratch Vec so we can reuse its allocation.
     let children = if children.len() <= INLINE_CHILD_CAPACITY {
         Children::from(children)
     } else {
@@ -1130,9 +1132,10 @@ pub(crate) fn ts_parser__reduce(
             );
         }
     }
-    // A committed reduction with an owned prefix needs neither a temporary
-    // version nor a slice worklist. Its one replacement can merge directly;
-    // shared/branching paths retain the general grouping/selection algorithm.
+    // A committed reduction with an owned prefix can merge its single
+    // replacement directly without a temporary version or a slice worklist.
+    // Shared or branching paths still use the general algorithm to group
+    // slices and select a replacement.
     if allow_replacement {
         let language = parser.language.unwrap();
         if let Some(next_state) = ts_stack_reduce_many_for_version(
@@ -1250,7 +1253,7 @@ fn ts_parser__reduce_general(
     let halted_version_count = ts_stack_halted_version_count(&parser.stack);
 
     // The stack may contain several paths back to the same state. Group slices
-    // by their original version, while tracking versions removed along the way.
+    // by their original version and track any versions removed along the way.
     while let Some(slice) = pop.next() {
         let slice_version = slice.version - removed_version_count;
         if slice_version > MAX_VERSION_COUNT + MAX_VERSION_COUNT_OVERFLOW + halted_version_count {
@@ -1291,10 +1294,9 @@ fn ts_parser__reduce_general(
             };
             branch.dynamic_precedence += dynamic_precedence;
         };
-        // Alternative children are compared using their summarized precedence,
-        // before adding this reduction's precedence, just as in C.
-        // A few children move into the parent node, and the stack keeps their
-        // emptied array for its next pop.
+        // As in C, compare the summarized precedence of alternative children
+        // before adding this reduction's precedence. Short lists move into the
+        // parent node. The stack keeps the empty array for its next pop.
         let node_children = Children::take_from_vec(&mut children);
         ts_stack_recycle_subtree_array(&mut parser.stack, children);
         let parent = if pop.peek().is_some_and(|next| next.version == slice.version) {
@@ -1366,9 +1368,9 @@ fn ts_parser__reduce_general(
         }
     }
     // Every slice has transferred or released its children. Return only the
-    // empty scratch allocation, never retained tree handles.
-    // C keeps this array on the stack; freeing it after every reduce needlessly
-    // allocates a new buffer for the next pop.
+    // empty scratch allocation without any retained tree handles. C keeps this
+    // array on the stack. Freeing it after each reduction would force the next
+    // pop to allocate a new buffer.
     slices.clear();
     parser.stack.slices = slices;
     if ts_stack_version_count(&parser.stack) > initial_version_count {
@@ -1604,8 +1606,8 @@ pub(crate) fn ts_parser__recover(
     let current_error_cost = ts_stack_error_cost(&parser.stack, version);
 
     // First try returning to a previous state that accepts this token. The
-    // original head (and its summary) survives all these pop attempts; borrow
-    // one entry at a time so newly-created versions may mutate the stack.
+    // original head and its summary survive all these pop attempts. Borrow
+    // one entry at a time so new versions can mutate the stack.
     if !ts_subtree_is_error(&lookahead) {
         let mut i = 0;
         while let Some(entry) = ts_stack_get_summary(&parser.stack, version)
@@ -1816,8 +1818,8 @@ pub(crate) fn ts_parser__handle_error(
                     next_state,
                     ts_subtree_leaf_symbol(&lookahead),
                 ) {
-                    // Reset snaps to the next included range; give the missing
-                    // token padding that places it inside that range.
+                    // Reset moves to the next included range. Pad the missing
+                    // token to place it inside that range.
                     crate::lexer::ts_lexer_reset(&mut parser.lexer, position);
                     crate::lexer::ts_lexer_mark_end(&mut parser.lexer);
                     let padding =
@@ -1912,7 +1914,8 @@ pub(crate) fn ts_parser__check_progress(
 ) -> bool {
     parser.operation_count = parser.operation_count.wrapping_add(operations);
     if parser.operation_count >= OP_COUNT_PER_PARSER_TIMEOUT_CHECK {
-        // Not a modulus: even large balancing increments reset to zero.
+        // Even large balancing increments reset the counter to zero rather
+        // than keeping the remainder.
         parser.operation_count = 0;
     }
     if let Some(position) = position {
@@ -1961,9 +1964,9 @@ pub(crate) fn ts_parser__advance<const LOGGING: bool>(
     let language = parser.language.expect("parser language");
     let mut state = ts_stack_state(&parser.stack, version);
     let position = ts_stack_position(&parser.stack, version).bytes;
-    // Reuse, lexing and reductions preserve this head's scanner state; only a
-    // shift/recovery (which returns from advance) installs a new external token.
-    // Borrow from the head when needed, retaining only for the owning cache.
+    // Reuse, lexing, and reductions preserve this head's scanner state. Only
+    // shifts and recovery install a new external token, and both return from
+    // advance. Borrow from the head and retain only for the owning cache.
     let mut did_reuse = true;
     let mut lookahead = Subtree::Null;
     let mut table_entry = TableEntry::default();
@@ -2003,8 +2006,8 @@ pub(crate) fn ts_parser__advance<const LOGGING: bool>(
                 ts_parser__cache_lookahead(parser, version, position, &lookahead);
                 ts_subtree_symbol(&lookahead)
             } else {
-                // Null lookahead terminates a non-terminal extra; its fixed
-                // reduction is stored in the EOF entry. Lex again afterwards.
+                // A null lookahead ends a nonterminal extra. The EOF entry
+                // holds its fixed reduction. Lex again afterwards.
                 BUILTIN_SYM_END
             };
             table_entry = parser
@@ -2062,10 +2065,10 @@ pub(crate) fn ts_parser__advance<const LOGGING: bool>(
                             child_count,
                         ),
                     );
-                    // This loop skips repetition shifts, so a reduction whose
-                    // only alternatives are repetition shifts replaces its
-                    // version just as a lone reduction does. That is the
-                    // usual case inside every repeat, on each new element.
+                    // This loop skips repetition shifts. If they're the only
+                    // alternatives, the reduction replaces its version just
+                    // like a lone reduction. This is the usual case for each
+                    // new element in a repeat.
                     let replace_version = table_entry
                         .actions()
                         .iter()
@@ -2248,8 +2251,8 @@ fn ts_parser__condense_stack_general(parser: &mut Parser, reuse: &mut ReuseCurso
                     made_changes = true;
                     ts_stack_remove_version(&mut parser.stack, &mut parser.tree_pool, j);
                     i -= 1;
-                    // The next item is now at j; C decrements j before the
-                    // for-loop increment. Keep status_i as in the C loop.
+                    // The next item is now at j. C decrements j before the
+                    // for-loop increment. Keep status_i unchanged as C does.
                     continue;
                 }
             }
@@ -2306,8 +2309,8 @@ pub(crate) fn ts_parser__balance_subtree(
             return true;
         }
     }
-    // The walk holds disjoint mutable child slots, so a node that compresses is at hand
-    // and the walk is one pass over the tree, as C's worklist is.
+    // Disjoint mutable child slots let the walk compress each node in place
+    // in one pass over the tree, just as C does with its worklist.
     let mut finished_tree = std::mem::take(&mut parser.finished_tree);
     let mut cursor =
         BalanceCursor::new(&mut finished_tree, std::mem::take(&mut parser.balance_path));
@@ -2441,7 +2444,7 @@ pub(crate) fn ts_parser_set_language(parser: &mut Parser, language: Option<&Lang
         {
             return false;
         }
-        // All supported languages are native Rust tables; wasm is out of scope.
+        // All supported languages use native Rust tables. Mesquite omits wasm.
         parser.language = Some(ts_language_copy(language));
     }
     true
@@ -2520,10 +2523,10 @@ pub(crate) fn ts_parser_parse(
     old_tree: Option<&Tree>,
     context: &mut ParseContext<'_, '_>,
 ) -> Option<Tree> {
-    // Not in C: a lex function or scanner that keeps advancing at the end of the
-    // input ends the parse (C hangs). The lexer unwinds out of it with LexerStalled,
-    // while no parse stack is being changed. The parse is reset, like after a
-    // scanner error, so the next call starts over.
+    // C hangs if a lex function or scanner keeps advancing at the end of the
+    // input. Mesquite ends the parse instead. The lexer unwinds with
+    // LexerStalled while the parse stack is unchanged. Reset the parse as for a
+    // scanner error so the next call starts over.
     let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         // The exclusive parser borrow keeps diagnostic configuration fixed during
         // this call. Reselect on every entry, including after cancellation/resume.
@@ -2783,12 +2786,14 @@ fn parser_log_message(parser: &mut Parser, message: std::fmt::Arguments<'_>) {
     }
 }
 
-/// Uniquely owned branches in C's LIFO work order, as disjoint mutable child slots, so
-/// a node that compresses needs no walk from the root and balancing stays linear in
-/// the nodes it visits. A node's children are borrowed mutably, which proves its Arc
-/// unique with an atomic operation, only when one of them is a branch the walk
-/// visits. A path to the current node is enough to reconstruct the pending left
-/// siblings after cancellation.
+/// A cursor over uniquely owned branches in C's LIFO order. It holds disjoint
+/// mutable child slots so it can compress a node without walking from the root.
+/// Balancing takes time linear in the number of nodes visited.
+///
+/// The cursor borrows a node's children mutably only if it will visit a branch
+/// among them. Each such borrow checks Arc uniqueness with an atomic operation.
+/// After cancellation the path to the current node is enough to reconstruct
+/// the pending left siblings.
 struct BalanceCursor<'tree> {
     pending: Vec<(&'tree mut Subtree, usize, usize)>,
     path: Vec<usize>,
@@ -2796,8 +2801,8 @@ struct BalanceCursor<'tree> {
 
 #[cfg(test)]
 thread_local! {
-    /// Nodes the balancing cursor has visited, examined or descended into, for tests
-    /// that bound its work.
+    /// The number of nodes the balancing cursor visits, examines, or descends
+    /// into. Tests use it to bound the cursor's work.
     static BALANCE_CURSOR_STEPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -2820,11 +2825,11 @@ impl<'tree> BalanceCursor<'tree> {
             .1
     }
 
-    /// The walk resumes at the node at `path`.
+    /// Creates a cursor that resumes the walk at the node specified by `path`.
     fn new(mut tree: &'tree mut Subtree, path: Vec<usize>) -> Self {
         let mut pending = Vec::new();
-        // Ancestors and their right siblings have already been processed. Their
-        // left siblings remain pending, below the node at the path.
+        // The walk has already processed the ancestors and their right
+        // siblings. Queue pending left siblings below the current node.
         for (depth, &index) in path.iter().enumerate() {
             let (left, right) = Self::children_mut(tree).split_at_mut(index);
             for (index, child) in left.iter_mut().enumerate() {
@@ -3893,7 +3898,7 @@ mod tests {
         assert!(matches!(tree, Subtree::Inline(_)));
     }
 
-    /// The balancing cursor's work for a parse of `source` with JSON.
+    /// Counts the balancing cursor's steps when parsing `source` as JSON.
     fn json_balance_steps(source: &str) -> u64 {
         let mut parser = crate::Parser::new();
         parser
@@ -3907,9 +3912,9 @@ mod tests {
 
     #[test]
     fn balancing_work_grows_linearly_with_nesting() {
-        // Every level is a repetition that compresses, with the nested array first or
-        // last among its elements. Walking back from the root after each compression
-        // made this work grow with the square of the depth.
+        // Each level compresses a repetition. The nested array is either its
+        // first or last element. Walking from the root after each compression
+        // made the work grow with the square of the depth.
         let nested_first = |depth: usize| "[".repeat(depth) + "0" + &",1,2,3,4,5,6]".repeat(depth);
         let nested_last = |depth: usize| "[1,2,3,4,5,6,".repeat(depth) + "0" + &"]".repeat(depth);
         for source in [nested_first, nested_last] {

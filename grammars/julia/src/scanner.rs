@@ -1,4 +1,4 @@
-//! Julia's stateless external scanner, translated from `scanner.c`.
+//! A Rust translation of Julia's stateless external scanner in `scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer, Symbol};
 
@@ -129,7 +129,8 @@ impl ExternalScanner for Scanner {
             (IMMEDIATE_COMMAND_START, b'`'),
         ] {
             if valid_symbols[symbol] && lexer.lookahead() == i32::from(delimiter) {
-                // These are zero-width tokens: do not advance or mark_end.
+                // These tokens have zero width, so don't advance or call
+                // mark_end.
                 lexer.set_result_symbol(symbol as Symbol);
                 return true;
             }

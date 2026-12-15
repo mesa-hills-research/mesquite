@@ -1,5 +1,5 @@
-//! The PHP external scanner, translated from `php/common/scanner.h`.
-//! Shared by the PHP and PHP-only grammars.
+//! A Rust translation of the external scanner in tree-sitter-php's
+//! `common/scanner.h`. The PHP and PHP-only grammars share this scanner.
 
 use tree_sitter_language::{ExternalScanner, Lexer, SERIALIZATION_BUFFER_SIZE};
 
@@ -23,8 +23,9 @@ struct Heredoc {
     word: Vec<i32>,
 }
 
-/// The scanner's state (C's `payload`). C's unused, unserialized
-/// `has_leading_whitespace` flag has no bearing on token recognition.
+/// The scanner's state (C's `payload`). The C scanner neither uses nor
+/// serializes `has_leading_whitespace`. The flag doesn't affect token
+/// recognition.
 #[derive(Default)]
 pub(crate) struct Scanner {
     // Inactive slots retain their delimiter capacity across deserialize/pop.
@@ -75,14 +76,15 @@ fn scan_whitespace(lexer: &mut dyn Lexer, mut c: i32) -> Option<i32> {
     }
 }
 
-// Tail-called from the small scanner dispatcher; do not pull the whitespace
-// loop's saved registers into error-recovery and string dispatch.
+// The small scanner dispatcher makes a tail call here. Keep the whitespace
+// loop's register saves out of error recovery and string dispatch.
 #[inline(never)]
 fn scan_automatic_semicolon(lexer: &mut dyn Lexer) -> bool {
     let c = lexer.lookahead();
-    // With no whitespace/comment to consume, only '?' can begin a match.
-    // A failed scan with no advancement needs no boundary mark: the runtime
-    // finishes at this same position before trying the generated lexer.
+    // Without whitespace or a comment to consume, only '?' can start a match.
+    // If the scan fails without advancing, the runtime finishes at the same
+    // position before trying the generated lexer, so no boundary mark is
+    // needed.
     if !matches!(c, 0x09..=0x0d | 0x20 | 0x2f | 0x3f) {
         return false;
     }
@@ -122,8 +124,9 @@ fn scan_heredoc_word(lexer: &mut dyn Lexer, word: &mut Vec<i32>) {
 }
 
 impl Scanner {
-    // Keep string/heredoc dispatch, its loop state and allocation paths out of
-    // the common semicolon-only scanner's stack frame and instruction stream.
+    // Keep the dispatch, loop state, and allocation paths for strings and
+    // heredocs out of the semicolon-only scanner's stack frame and instruction
+    // stream.
     #[cold]
     #[inline(never)]
     fn scan_general(&mut self, lexer: &mut dyn Lexer, valid_symbols: &[bool]) -> bool {
@@ -313,9 +316,10 @@ impl Scanner {
         }
 
         let mut has_content = has_consumed_content;
-        // Ordinary content cannot end the token. Defer C's per-character
-        // mark_end until a possible boundary, before any lookahead advancement.
-        // EOF has lookahead 0; an embedded NUL still needs the eof query.
+        // Ordinary content can't end the token. Defer C's per-character
+        // mark_end until a possible boundary but call it before advancing
+        // lookahead. EOF has lookahead 0, so use eof to distinguish it from an
+        // embedded NUL.
         loop {
             let c = lexer.lookahead();
             match c {
@@ -370,9 +374,10 @@ impl Scanner {
         }
 
         let mut has_content = has_consumed_content;
-        // Ordinary content cannot end the token. Defer C's per-character
-        // mark_end until a possible boundary, before any lookahead advancement.
-        // EOF has lookahead 0; an embedded NUL still needs the eof query.
+        // Ordinary content can't end the token. Defer C's per-character
+        // mark_end until a possible boundary but call it before advancing
+        // lookahead. EOF has lookahead 0, so use eof to distinguish it from an
+        // embedded NUL.
         loop {
             let c = lexer.lookahead();
             match c {
@@ -402,8 +407,8 @@ impl Scanner {
                     lexer.advance(false);
                     let c = lexer.lookahead();
                     if c == '{' as i32 {
-                        // \{ is ordinary content; consume both characters so
-                        // the brace cannot start an interpolation.
+                        // Consume both characters of \{ as ordinary content so
+                        // the brace can't start an interpolation.
                         lexer.advance(false);
                     } else if is_execution_string && c == '`' as i32 {
                         return has_content;
@@ -468,10 +473,10 @@ impl ExternalScanner for Scanner {
             return false;
         }
 
-        // Almost all non-string external lex states accept just the automatic
-        // semicolon. Comparing the flag row as a whole avoids the full token
-        // dispatch on every ordinary PHP token, without assuming that callers
-        // cannot enable several tokens (whose C priority is handled below).
+        // Almost all non-string external lex states accept only the automatic
+        // semicolon. Comparing the entire flag row avoids full dispatch on
+        // every ordinary PHP token. Callers can still enable several tokens.
+        // The code below handles them in C's priority order.
         if valid_symbols[..=SENTINEL_ERROR]
             == [
                 true, false, false, false, false, false, false, false, false, false, false, false,

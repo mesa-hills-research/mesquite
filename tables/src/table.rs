@@ -1,4 +1,4 @@
-//! [`Table`]: an array of a grammar's table blob, read where it lies.
+//! A [`Table`] reads an array directly from a grammar's table blob.
 
 use std::fmt;
 use std::ops::RangeBounds;
@@ -13,10 +13,10 @@ pub trait Record: Copy + 'static {
     /// Reads a value from its bytes.
     fn read(bytes: Self::Bytes) -> Self;
 
-    /// The bytes [`Record::read`] turns back into `self`.
+    /// Encodes `self` as bytes for [`Record::read`].
     fn write(self) -> Self::Bytes;
 
-    /// Splits `bytes` into records, leaving out a partial one at the end.
+    /// Splits `bytes` into records and discards any trailing partial record.
     fn records(bytes: &[u8]) -> &[Self::Bytes];
 }
 
@@ -54,7 +54,7 @@ impl Record for u32 {
     }
 }
 
-/// Three `u16`s: `lex_state`, `external_lex_state`, `reserved_word_set_id`.
+/// Three `u16` fields (`lex_state`, `external_lex_state`, and `reserved_word_set_id`).
 impl Record for LexMode {
     type Bytes = [u8; 6];
 
@@ -79,10 +79,16 @@ impl Record for LexMode {
     }
 }
 
-/// Eight bytes: the kind (0 header, 1 shift, 2 reduce, 3 accept, 4 recover), a byte
-/// `a` and three `u16`s `b`, `c`, `d`. A header is `{count: a, reusable: b}`, a shift
-/// `{state: b, extra: c, repetition: d}` and a reduce `{child_count: a, symbol: b,
-/// dynamic_precedence: c, production_id: d}`.
+/// An eight-byte record starts with a kind byte followed by one byte `a` and
+/// three `u16` fields (`b`, `c`, and `d`). The kind determines the layout.
+///
+/// | Kind | `a` | `b` | `c` | `d` |
+/// |---|---|---|---|---|
+/// | 0 (header) | `count` | `reusable` | | |
+/// | 1 (shift) | | `state` | `extra` | `repetition` |
+/// | 2 (reduce) | `child_count` | `symbol` | `dynamic_precedence` | `production_id` |
+/// | 3 (accept) | | | | |
+/// | 4 (recover) | | | | |
 impl Record for ParseActionEntry {
     type Bytes = [u8; 8];
 
@@ -112,7 +118,7 @@ impl Record for ParseActionEntry {
     }
 }
 
-/// The records of [`ParseActionEntry`] other than headers.
+/// The [`ParseActionEntry`] record format without headers.
 impl Record for ParseAction {
     type Bytes = [u8; 8];
 
@@ -172,15 +178,16 @@ impl Record for ParseAction {
     }
 }
 
-/// 64 symbols of a large state's row in [`LargeStates`]: a bit per symbol with a
-/// value, and how many values the table holds before this word's first one.
+/// A group of 64 symbols in one row of [`LargeStates`]. Each set bit marks a
+/// symbol with a nonzero value. `rank` counts the nonzero values in the table
+/// before this word.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LargeStateWord {
     pub bits: u64,
     pub rank: u32,
 }
 
-/// Twelve bytes: `bits` (`u64`), then `rank` (`u32`).
+/// A 12-byte record containing `bits` (`u64`) followed by `rank` (`u32`).
 impl Record for LargeStateWord {
     type Bytes = [u8; 12];
 
@@ -204,11 +211,12 @@ impl Record for LargeStateWord {
     }
 }
 
-/// The parse table of the large states (C's `parse_table`, a dense
-/// `large_state_count` by `symbol_count` array), without its zeros: each state's row
-/// is `words_per_state` [`LargeStateWord`]s marking the symbols that have a value,
-/// and `values` holds those values, row by row in symbol order. Most of a row is
-/// zero, so this takes about a third of C's space.
+/// The parse table for large states. C stores `parse_table` as a dense array of
+/// `large_state_count` rows and `symbol_count` columns. Most entries in each row
+/// are zero. Omitting them reduces the table to about a third of its size in C.
+///
+/// Each row uses `words_per_state` instances of [`LargeStateWord`] to mark symbols
+/// with nonzero values. `values` stores those entries row by row in symbol order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LargeStates {
     pub words: Table<LargeStateWord>,
@@ -218,7 +226,7 @@ pub struct LargeStates {
 }
 
 impl LargeStates {
-    /// The value of `symbol` in large state `state`, 0 if it has none.
+    /// Returns the value of `symbol` in large state `state` or 0 if absent.
     #[inline(always)]
     pub fn get(self, state: usize, symbol: usize) -> u16 {
         let word = self.words.get(state * self.words_per_state + symbol / 64);
@@ -231,7 +239,7 @@ impl LargeStates {
         }
     }
 
-    /// The large states of the dense `table`, `symbol_count` values per state.
+    /// Builds a compact table from a dense `table` of `symbol_count` values per state.
     pub fn from_dense(table: &[u16], symbol_count: usize) -> Self {
         let words_per_state = symbol_count.div_ceil(64);
         let mut words = Vec::new();
@@ -263,8 +271,8 @@ fn invalid_action_kind(kind: u8) -> ! {
     panic!("parse action of kind {kind} (a header, or not an action)")
 }
 
-/// An array of a grammar's tables, read in place from the blob the grammar crate
-/// embeds, as C reads its static arrays. Out-of-range reads panic.
+/// An array in the grammar crate's embedded table blob. The runtime reads it in
+/// place, just as C reads its static arrays. Out-of-range reads panic.
 pub struct Table<T: Record> {
     records: &'static [T::Bytes],
 }
@@ -298,62 +306,62 @@ impl<T: Record + fmt::Debug> fmt::Debug for Table<T> {
 }
 
 impl<T: Record> Table<T> {
-    /// The table over `records`.
+    /// Creates a table over `records`.
     pub const fn from_records(records: &'static [T::Bytes]) -> Self {
         Self { records }
     }
 
-    /// The table over `bytes`, a whole number of records.
+    /// Creates a table over the complete records in `bytes`.
     pub fn from_bytes(bytes: &'static [u8]) -> Self {
         Self {
             records: T::records(bytes),
         }
     }
 
-    /// A table of `values`, which stay allocated for the rest of the process, as tables
-    /// do. For building tables in memory rather than from a blob.
+    /// Builds a table in memory from `values` instead of a blob. The table stays
+    /// allocated for the rest of the process.
     pub fn leak(values: Vec<T>) -> Self {
         Self {
             records: Box::leak(values.into_iter().map(T::write).collect()),
         }
     }
 
-    /// The records, as stored.
+    /// Returns the records in their stored format.
     pub const fn records(self) -> &'static [T::Bytes] {
         self.records
     }
 
-    /// The number of values.
+    /// Returns the number of values.
     #[inline(always)]
     pub const fn len(self) -> usize {
         self.records.len()
     }
 
-    /// Whether the table has no values.
+    /// Returns whether the table is empty.
     #[inline(always)]
     pub const fn is_empty(self) -> bool {
         self.records.is_empty()
     }
 
-    /// The value at `index`; panics if it is out of range.
+    /// Returns the value at `index`. Panics if the index is out of range.
     #[inline(always)]
     pub fn get(self, index: usize) -> T {
         T::read(self.records[index])
     }
 
-    /// The first value.
+    /// Returns the first value.
     #[inline]
     pub fn first(self) -> Option<T> {
         self.records.first().map(|&bytes| T::read(bytes))
     }
 
-    /// The last value.
+    /// Returns the last value.
     #[inline]
     pub fn last(self) -> Option<T> {
         self.records.last().map(|&bytes| T::read(bytes))
     }
 
-    /// The values in `range`; panics if it is out of range.
+    /// Returns the values in `range`. Panics if the range is out of bounds.
     #[inline]
     pub fn slice(self, range: impl RangeBounds<usize>) -> Self {
         let range = (range.start_bound().cloned(), range.end_bound().cloned());
@@ -362,13 +370,13 @@ impl<T: Record> Table<T> {
         }
     }
 
-    /// The values in order.
+    /// Iterates over the values in order.
     #[inline]
     pub fn iter(self) -> impl DoubleEndedIterator<Item = T> + ExactSizeIterator + Clone + 'static {
         self.records.iter().map(|&bytes| T::read(bytes))
     }
 
-    /// The values, copied into a `Vec`.
+    /// Copies the values into a `Vec`.
     pub fn to_vec(self) -> Vec<T> {
         self.iter().collect()
     }

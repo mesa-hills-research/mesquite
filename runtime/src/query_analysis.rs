@@ -8,8 +8,8 @@ use crate::language::{
 use std::cmp::Ordering;
 use tree_sitter_language::{BUILTIN_SYM_ERROR, ParseAction};
 
-/// The array.h search, including its choice of the last equal entry. In
-/// particular, step_offsets may contain more than one entry for a step.
+/// Searches as in array.h and selects the last equal entry. This matters when
+/// step_offsets has multiple entries for a step.
 fn analysis_search<T>(items: &[T], compare: impl Fn(&T) -> Ordering) -> (usize, bool) {
     let mut index = 0;
     let mut size = items.len();
@@ -199,8 +199,8 @@ pub(crate) fn ts_query__perform_analysis(
                     }
 
                     let mut does_match = false;
-                    // ERROR can occur anywhere; this case deliberately bypasses
-                    // the field, namedness, and supertype checks below.
+                    // ERROR can occur anywhere, so skip the field, namedness,
+                    // and supertype checks below.
                     if step.symbol == BUILTIN_SYM_ERROR {
                         does_match = true;
                     } else if visible_symbol != 0 {
@@ -253,7 +253,7 @@ pub(crate) fn ts_query__perform_analysis(
                         next_state.depth -= 1;
                     }
 
-                    // On a match, skip descendant query steps: this invocation
+                    // Skip descendant query steps on a match. This call
                     // analyzes only siblings at the current query depth.
                     let mut next_step_index = usize::from(state.step_index);
                     let mut next_step = step;
@@ -304,8 +304,8 @@ pub(crate) fn ts_query__perform_analysis(
                             }
                         }
 
-                        // Only forward alternatives matter; backwards edges are
-                        // repetitions, which need not be processed here.
+                        // Only forward alternatives matter here. Backward edges
+                        // represent repetitions and can be skipped.
                         if does_match
                             && next_step.alternative_index != NONE
                             && next_step.alternative_index > next_state.step_index

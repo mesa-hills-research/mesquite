@@ -1,4 +1,5 @@
-//! The HCL external scanner, translated from `hcl/src/scanner.c`.
+//! A Rust translation of the external HCL scanner in tree-sitter-hcl's
+//! `src/scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer, SERIALIZATION_BUFFER_SIZE};
 
@@ -86,7 +87,6 @@ impl ExternalScanner for Scanner {
             return false;
         }
 
-        // Manage quoted context.
         if valid_symbols[QUOTED_TEMPLATE_START]
             && !self.in_context(ContextType::QuotedTemplate)
             && lexer.lookahead() == '"' as i32
@@ -102,7 +102,6 @@ impl ExternalScanner for Scanner {
             return accept_and_advance(lexer, QUOTED_TEMPLATE_END);
         }
 
-        // Manage template interpolations.
         if valid_symbols[TEMPLATE_INTERPOLATION_START]
             && valid_symbols[TEMPLATE_LITERAL_CHUNK]
             && !self.in_context(ContextType::TemplateInterpolation)
@@ -129,7 +128,6 @@ impl ExternalScanner for Scanner {
             return accept_and_advance(lexer, TEMPLATE_INTERPOLATION_END);
         }
 
-        // Manage template directives.
         if valid_symbols[TEMPLATE_DIRECTIVE_START]
             && valid_symbols[TEMPLATE_LITERAL_CHUNK]
             && !self.in_context(ContextType::TemplateDirective)
@@ -231,7 +229,6 @@ impl ExternalScanner for Scanner {
             }
         }
 
-        // All other quoted template or string literal characters.
         if valid_symbols[TEMPLATE_LITERAL_CHUNK]
             && (self.in_context(ContextType::QuotedTemplate)
                 || self.in_context(ContextType::HeredocTemplate))

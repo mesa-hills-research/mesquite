@@ -14,8 +14,8 @@ pub(crate) struct TreeCursorEntry<'tree> {
     pub child_index: u32,
     pub structural_child_index: u32,
     pub descendant_index: u32,
-    // Immutable edge metadata, resolved when the entry is visited. Field ids
-    // propagate only through invisible, non-extra wrappers, just as C's
+    // Resolve immutable edge metadata on each visit. Field IDs propagate only
+    // through invisible, non-extra wrappers to match the way C's
     // current_field_id walks back through the stack.
     pub alias: Symbol,
     pub field_id: FieldId,
@@ -23,7 +23,7 @@ pub(crate) struct TreeCursorEntry<'tree> {
 }
 #[derive(Debug)]
 pub struct TreeCursor<'cursor> {
-    // None is used only by the internal changed-range walker, which needs no Node.
+    // Only the internal changed-range walker uses None. It doesn't need a Node.
     pub(crate) tree: Option<&'cursor Tree>,
     pub(crate) stack: Vec<TreeCursorEntry<'cursor>>,
     pub(crate) root_alias_symbol: Symbol,
@@ -57,9 +57,10 @@ pub(crate) fn ts_tree_cursor_is_entry_visible(cursor: &TreeCursor<'_>, index: u3
     index == 0 || cursor.stack[index as usize].visible
 }
 
-// These C-static-inline helpers pass large iterator/entry records. Keep them
-// inside traversal loops so unused state updates and record copies disappear;
-// ordinary inline hints leave both helpers out of line in release profiles.
+// These helpers are static inline in C and pass large iterator and entry
+// records. Inlining them in traversal loops eliminates unused state updates and
+// record copies. Ordinary inline hints leave both helpers out of line in
+// release builds.
 #[inline(always)]
 pub(crate) fn ts_tree_cursor_iterate_children<'tree>(
     cursor: &TreeCursor<'tree>,
@@ -486,8 +487,8 @@ pub(crate) fn ts_tree_cursor_goto_next_sibling_internal(
             ts_subtree_padding(next),
         );
         if let Some((entry, step)) = find_forward_child(iterator) {
-            // This slot already exists: no capacity check or grow path is
-            // necessary when replacing the current edge by a sibling.
+            // Replacing the current edge with a sibling reuses this slot
+            // without checking capacity or growing the array.
             cursor.stack[size] = entry;
             cursor.stack.truncate(size + 1);
             return step;
@@ -523,7 +524,7 @@ pub(crate) fn ts_tree_cursor_goto_previous_sibling_internal(
     let mut position = parent.position;
     let children = ts_subtree_children(parent.subtree);
     if child_index > 0 {
-        // The first child's position equals its parent's; skip its padding.
+        // The first child starts at its parent's position, so skip its padding.
         position = length_add(position, ts_subtree_size(&children[0]));
         for child in &children[1..child_index] {
             position = length_add(position, ts_subtree_total_size(child));
@@ -1014,7 +1015,7 @@ mod tests {
         let (entry, visible) = ts_tree_cursor_child_iterator_previous(&mut iterator).unwrap();
         assert!(visible);
         assert_eq!(entry.child_index, 256);
-        // This seemingly premature stop is intentional: (int8_t)255 == -1.
+        // The early stop at index 255 is intentional because (int8_t)255 == -1.
         assert!(ts_tree_cursor_child_iterator_previous(&mut iterator).is_none());
     }
 
@@ -1098,8 +1099,8 @@ mod tests {
     fn cached_fields_follow_hidden_wrappers_but_stop_at_visible_and_extra_nodes() {
         use std::sync::LazyLock;
         use tree_sitter_language::{FieldMapEntry, LanguageTables, MapSlice, SymbolMetadata};
-        // Reuse a decoded table fixture without lexing; replace only the edge
-        // metadata needed to make inheritance boundaries explicit in this tree.
+        // Reuse a decoded table fixture without lexing. Replace only the edge
+        // metadata needed to show where inheritance stops in this tree.
         static TABLES: LazyLock<LanguageTables> = LazyLock::new(|| {
             let mut tables = LanguageTables::decode(
                 include_bytes!("../../grammars/c/src/tables.bin"),

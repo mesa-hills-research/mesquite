@@ -1,5 +1,6 @@
-//! YAML's external scanner and core-schema resolver, translated from `scanner.c`
-//! and `schema.core.c`. Token order and speculative advances follow the C scanner.
+//! A Rust translation of YAML's external scanner and core schema resolver in
+//! `scanner.c` and `schema.core.c`. Token order and speculative advances match
+//! the C scanner.
 
 use tree_sitter_language::{ExternalScanner, Lexer, SERIALIZATION_BUFFER_SIZE};
 
@@ -149,7 +150,8 @@ impl Indent {
     }
 }
 
-/// The two C indentation arrays are kept together; their push/pop order is identical.
+/// The scanner stores C's two indentation arrays together because it pushes and
+/// pops their entries in the same order.
 #[derive(Default)]
 pub(crate) struct Scanner {
     row: i16,
@@ -157,8 +159,8 @@ pub(crate) struct Scanner {
     blk_imp_row: i16,
     blk_imp_col: i16,
     blk_imp_tab: i16,
-    // Native-endian pairs for bulk state copies. The constant root indentation
-    // is implicit: it is never popped or serialized by the C scanner.
+    // Pairs in native byte order allow bulk copies of the state. The constant
+    // root indentation is implicit because C never pops or serializes it.
     indents: Vec<[u8; 4]>,
     // The top is inspected several times in every scan. Cache the decoded
     // pair, including the implicit root, while keeping wire bytes canonical.
@@ -171,7 +173,8 @@ pub(crate) struct Scanner {
     // History used by schema transitions and content entry. Frozen content
     // runs do not refresh it once no further scanner code can observe it.
     cur_chr: i32,
-    // Cached until the next advance; unlike C field reads, Lexer calls are dynamic.
+    // Cache until the next advance. Unlike C field reads, Lexer calls use
+    // dynamic dispatch.
     lookahead: i32,
     sch_stt: i8,
     rlt_sch: ResultSchema,
@@ -185,9 +188,9 @@ impl Scanner {
         self.lookahead = lexer.lookahead();
     }
 
-    // No scanner code observes lookahead after these final advances. Do not
-    // refresh the scan-local cache just before returning; scan() refreshes it
-    // on entry, including after a parser rewind or state restoration.
+    // Nothing reads lookahead after these final advances, so skip the cache
+    // update before returning. The next scan() refreshes the cache on entry
+    // even after a parser rewind or state restoration.
     #[inline(always)]
     fn adv_end(&mut self, lexer: &mut dyn Lexer, symbol: usize) -> bool {
         self.cur_col = self.cur_col.wrapping_add(1);
@@ -662,8 +665,8 @@ impl Scanner {
         self.finish(lexer, result_symbol)
     }
 
-    // Select the context once: only flow scalars exclude collection delimiters
-    // from their content runs.
+    // Choose the context once. Only flow scalars exclude collection delimiters
+    // from content runs.
     fn scn_pln_cnt(&mut self, lexer: &mut dyn Lexer, is_in_blk: bool) -> ScanResult {
         if self.sch_stt == SCH_STT_FRZ && self.rlt_sch == ResultSchema::String {
             return if is_in_blk {
@@ -679,10 +682,10 @@ impl Scanner {
         }
     }
 
-    // A frozen string has no more schema transitions. Classify content with a
-    // compact ASCII role table; only run boundaries need the outer dispatch.
-    // Use the precomputed block/flow content bit within a run, not the full
-    // role dispatch. Keep the lexer and coordinates in registers across marks.
+    // A frozen string has no more schema transitions. Use a compact ASCII table
+    // to dispatch on character roles only at run boundaries. Within a run,
+    // check the precomputed content bit for block or flow context instead. Keep
+    // the lexer and coordinates in registers across marks.
     #[inline(never)]
     fn scn_pln_string<const BLOCK: bool>(&mut self, lexer: &mut dyn Lexer) -> ScanResult {
         if plain_kind::<BLOCK>(self.lookahead) == 0 {
@@ -691,11 +694,11 @@ impl Scanner {
         if self.lookahead == i32::from(b'#') && plain_kind::<BLOCK>(self.cur_chr) < 2 {
             return ScanResult::Success;
         }
-        // Nothing observes the temporary cursor until this helper returns.
-        // Keep it local across marks and whitespace as well as content runs;
-        // only the saved token endpoint must be updated at each mark. Frozen
-        // content no longer needs character history: a continuation consumes
-        // a newline before calling this helper again, refreshing cur_chr.
+        // Nothing reads the temporary cursor until this helper returns. Keep it
+        // local across marks, whitespace, and content runs. Only the saved
+        // token endpoint needs updating at each mark. Frozen content no longer
+        // needs character history. A continuation consumes a newline and
+        // refreshes cur_chr before calling this helper again.
         let mut col = self.cur_col;
         let mut lookahead = self.lookahead;
         let result = loop {
@@ -889,7 +892,7 @@ fn is_c_flow_indicator(c: i32) -> bool {
         || c == i32::from(b'}')
 }
 
-// 0: stop; 1: whitespace; 2: speculative colon; 3: hash; 4: content.
+// 0 means stop, 1 whitespace, 2 a speculative colon, 3 a hash, and 4 content.
 const PLAIN_KINDS: [[u8; 128]; 2] = {
     let mut tables = [[0; 128]; 2];
     let mut c = 0x21;
@@ -931,7 +934,7 @@ const ASCII_PLAIN_SAFE: [u8; 128] = {
     let mut table = [0; 128];
     let mut c = 0x21;
     while c <= 0x7e {
-        // Bit 0: block context; bit 1: flow context.
+        // Bit 0 marks block context and bit 1 marks flow context.
         table[c] = if matches!(c, 0x2c | 0x5b | 0x5d | 0x7b | 0x7d) {
             1
         } else {
@@ -1025,8 +1028,8 @@ impl ExternalScanner for Scanner {
             .first_chunk::<{ ERR_REC + 1 }>()
             .expect("YAML external-token flags");
         self.init();
-        // The runtime can rewind between scans. Only cache within this scan;
-        // the advance helpers refresh the value at every subsequent position.
+        // The runtime can rewind between scans, so cache lookahead only for
+        // this scan. The advance helpers refresh it at each new position.
         self.lookahead = lexer.lookahead();
         self.mrk_end(lexer);
 
@@ -1130,9 +1133,9 @@ impl ExternalScanner for Scanner {
             buffer[size..size + 2].copy_from_slice(&value.to_ne_bytes());
             size += 2;
         }
-        // C checks only size < 1024 and can write a final pair at 1022,
-        // overrunning its buffer by two bytes. Keep complete pairs within
-        // the supplied buffer; all defined C serializations are identical.
+        // C checks only size < 1024. A final pair at offset 1022 would overrun
+        // its buffer by two bytes. Write only complete pairs that fit in the
+        // supplied buffer. This matches C whenever its behavior is defined.
         let indents = &self.indents;
         let count = indents.len().min((capacity - size) / 4);
         let bytes = indents[..count].as_flattened();
@@ -1141,9 +1144,10 @@ impl ExternalScanner for Scanner {
     }
 
     fn deserialize(&mut self, buffer: &[u8]) {
-        // After a successful scan the parser commonly restores exactly the
-        // state just serialized. All live entries use the native wire format,
-        // so equality is lossless even when serialization truncates deep stacks.
+        // After a successful scan the parser often restores the exact state it
+        // just serialized. Live entries use the native wire format. Comparing
+        // them for equality loses no information even when serialization
+        // truncates a deep stack.
         if buffer.len() == 10 + 4 * self.indents.len() {
             let header = [
                 self.row.to_ne_bytes(),
@@ -1666,10 +1670,10 @@ impl Scanner {
                 self.sch_stt = SCH_STT_FRZ; // must be ResultSchema::String
             }
 
-            // ASCII letters are unconditional content in both scalar contexts.
-            // Their next run will overwrite this prefix mark before it can stop
-            // or speculate. Keep all other rollback marks without doing a full
-            // block/flow character classification merely to elide a mark.
+            // ASCII letters always count as content in both scalar contexts.
+            // The next run overwrites this prefix mark before it can stop or
+            // speculate. Keep all other rollback marks to avoid a full block or
+            // flow classification just to skip a mark.
             if !(i32::from(b'a')..=i32::from(b'z')).contains(&(self.lookahead | 0x20)) {
                 self.mrk_end(lexer);
             }
@@ -1833,15 +1837,16 @@ impl Scanner {
     }
 }
 
-/// Creates the scanner, with the same reset as C's calloc + deserialize(NULL, 0).
+/// Creates and resets the scanner as C does with calloc followed by
+/// deserialize(NULL, 0).
 pub(crate) fn create() -> Box<dyn ExternalScanner> {
     let mut scanner = Scanner::default();
     scanner.deserialize(&[]);
     Box::new(scanner)
 }
 
-// State zero starts with String and only recognizes these ASCII prefixes.
-// Other codepoints freeze immediately; subsequent states use the full DFA.
+// State zero starts with String and recognizes only these ASCII prefixes. Other
+// code points freeze immediately. Subsequent states use the full DFA.
 const INITIAL_SCHEMA: [(i8, ResultSchema); 128] = {
     let mut table = [(SCH_STT_FRZ, ResultSchema::String); 128];
     table[b'.' as usize] = (6, ResultSchema::String);
@@ -1863,14 +1868,15 @@ const INITIAL_SCHEMA: [(i8, ResultSchema); 128] = {
     table
 };
 
-// This is the core schema's incremental DFA, not a post-token string parser:
-// trailing spaces, tabs, and schema freezing must be handled at the same points.
+// Run the core schema DFA incrementally rather than parsing the string after
+// tokenization. Handle trailing spaces, tabs, and schema freezing at the same
+// points as C.
 #[inline]
 fn advance_schema(state: i8, c: i32, result: &mut ResultSchema) -> i8 {
-    // Most plain scalars freeze as strings at their first character. Keep this
-    // absorbing state in the scalar loop instead of dispatching the whole DFA
-    // for every remaining character. A frozen non-string retains its type only
-    // through C's four schema terminators (not through tabs).
+    // Most plain scalars freeze as strings on the first character. Handle that
+    // absorbing state in the scalar loop instead of running the whole DFA for
+    // every remaining character. Only C's four schema terminators preserve a
+    // frozen non-string type. A tab doesn't.
     if state == SCH_STT_FRZ {
         if !matches!(c, 0 | 0x0d | 0x0a | 0x20) {
             *result = ResultSchema::String;
@@ -2497,7 +2503,7 @@ mod tests {
             ResultSchema::Bool,
             ResultSchema::Float,
         ] {
-            // Include invalid scalars and negative lookahead as well: the C
+            // Include invalid scalars and negative lookahead too. The C
             // resolver compares int32_t values without Unicode conversion.
             for c in (0..=0x10ffff).chain([-1, 0x110000, i32::MIN, i32::MAX]) {
                 let mut expected = schema;
@@ -2540,8 +2546,8 @@ mod tests {
 
     #[test]
     fn non_space_character_fast_path_matches_c_ranges() {
-        // Preserve C's int32_t predicates, including surrogate codepoints and
-        // the deliberate gaps at BOM, DEL and most C0/C1 controls.
+        // Preserve C's int32_t predicates, including surrogate code points and
+        // the deliberate gaps at BOM, DEL, and most C0/C1 controls.
         for c in (0..=0x110000).chain([i32::MIN, -1, i32::MAX]) {
             let expected = (0x21..=0x7e).contains(&c)
                 || c == 0x85
@@ -2972,7 +2978,7 @@ mod tests {
             ResultSchema::Float,
         ];
         // Exhaust every three-character sequence of the meaningful character
-        // classes. Vary the preceding character, DFA state/type and column, too.
+        // classes. Vary the preceding character, DFA state/type, and column.
         for case in 0..alphabet.len().pow(3) {
             let mut index = case;
             let input: Vec<_> = (0..3)
@@ -3040,8 +3046,8 @@ mod tests {
                     (reference.position, reference.end)
                 );
                 assert_eq!(lexer.lookahead_calls.get(), reference.lookahead_calls.get());
-                // Only overwritten intermediate marks may differ; all advances
-                // (including skip flags and speculative colons) stay identical.
+                // Only overwritten intermediate marks may differ. All advances
+                // must match, including skip flags and speculative colons.
                 lexer.events.retain(|e| !matches!(e, Event::MarkEnd(_)));
                 reference.events.retain(|e| !matches!(e, Event::MarkEnd(_)));
                 assert_eq!(lexer.events, reference.events);

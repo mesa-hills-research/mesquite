@@ -19,11 +19,11 @@ pub(crate) struct InlineLeaf {
     pub size_bytes: u8,
     pub padding_rows_and_lookahead: u8,
 }
-/// Construct the payload as one packed word, but expose bytes to field readers.
-/// Separate struct-field stores followed by a word load stall the parser's hot
-/// lex/shift path. Conversely, storing a u64 here makes traversal unpack fields
-/// with shifts instead of byte loads. Packing into bytes avoids both costs, with
-/// no pointer tagging, transmutation, or changes to C's inline limits.
+/// An inline leaf packed as one word and read as bytes. Storing each field
+/// separately and then loading a word stalls the parser during lexing and shifts.
+/// Storing a u64 forces traversal to unpack fields with shifts instead of byte
+/// loads. The byte array avoids both costs without pointer tagging, transmutation,
+/// or changes to C's inline limits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(transparent)]
 pub(crate) struct PackedInlineLeaf([u8; 8]);
@@ -82,8 +82,8 @@ pub(crate) const MISSING: u8 = 16;
 pub(crate) const KEYWORD: u8 = 32;
 
 // On 64-bit hosts this fills the padding before a heap pointer without growing
-// the 16-byte handle. The tag is the heap handle's u64 tag word, whose spare
-// values mark null and inline handles. Word-sized tag stores avoid partial-store
+// the 16-byte handle. Null and inline handles use spare values of the heap
+// handle's u64 tag word. Word-sized tag stores avoid partial-store
 // forwarding stalls when stack links move a freshly constructed handle as a
 // whole value.
 #[derive(Clone, Debug, Default)]
@@ -93,16 +93,16 @@ pub(crate) enum Subtree {
     Inline(PackedInlineLeaf),
     Heap(HeapSubtree),
 }
-/// A mutable subtree is an owned handle. `HeapSubtree::make_mut` before heap
-/// mutation.
+/// An owned handle to a mutable subtree. Call `HeapSubtree::make_mut` before
+/// modifying a heap node.
 pub(crate) type MutableSubtree = Subtree;
 pub(crate) type SubtreeArray = Vec<Subtree>;
 pub(crate) type MutableSubtreeArray = Vec<Subtree>;
 
-/// A heap subtree's header and its children. Up to three children share the
-/// header's allocation, as in C, which puts a node's children right before its
-/// header, and more are kept in a Vec. The type gives the number of children, so
-/// a leaf has no child slots and a node only as many as it uses.
+/// A heap subtree's header and children. C stores a node's children immediately
+/// before its header. Here up to three children share the header's allocation.
+/// The array type encodes the child count, so a leaf needs no slots and each
+/// branch uses only the slots it needs. Longer lists use a Vec.
 #[derive(Clone, Debug, Default)]
 #[repr(C)]
 pub(crate) struct HeapNode<C: AsMut<[Subtree]>> {
@@ -112,14 +112,13 @@ pub(crate) struct HeapNode<C: AsMut<[Subtree]>> {
 
 pub(crate) type LeafNode = HeapNode<[Subtree; 0]>;
 
-/// A handle to a heap subtree. Nodes with up to three children keep them in an
-/// array, and longer lists in a Vec. Nine in ten branch nodes of typical trees
-/// have three children or fewer. A node's child count is fixed when it is made.
+/// A handle to a heap subtree. Each node has a fixed child count. In a typical
+/// tree, nine in ten branch nodes have at most three children.
 ///
-/// The tags sit at the top of the u64 range, and the null and inline handles
-/// take the two values below them. Then a match on a `Subtree` compares the
-/// tag with constants. With tags 0 to 4, every match first turned the tag into
-/// a variant index with a subtraction and a conditional move.
+/// Heap tags use the highest values in the u64 range. Null and inline handles
+/// use the next two values below them. This lets a match on `Subtree` compare
+/// the tag directly with constants. With tags 0 to 4, every match first needed
+/// a subtraction and a conditional move to get the variant index.
 #[derive(Clone, Debug)]
 #[repr(u64)]
 pub(crate) enum HeapSubtree {
@@ -144,13 +143,13 @@ macro_rules! with_node {
 }
 
 impl HeapSubtree {
-    /// A node with these children, in the variant that fits their count.
+    /// Creates a node using the variant for this child count.
     #[inline(always)]
     pub(crate) fn new(data: SubtreeHeapData, mut children: Children) -> Self {
         children.compact();
         match children {
-            // The slots past `len` are null, so forgetting them skips three
-            // calls to `Subtree`'s drop and leaks nothing.
+            // The slots past `len` are null, so forgetting them avoids up to
+            // three calls to `Subtree`'s drop without leaking anything.
             Children::Inline {
                 len,
                 items: [a, b, c],
@@ -190,15 +189,15 @@ impl HeapSubtree {
         with_node!(self, node => &node.children[..])
     }
 
-    /// Whether the node has children. It compares the tag once, where
-    /// `children` branches on every variant. A `Many` node always has more
-    /// than three children, since `new` moves shorter lists into arrays.
+    /// Returns whether the node has children. This checks the tag once instead
+    /// of branching on every variant like `children`. A `Many` node always has
+    /// more than three children because `new` moves shorter lists into arrays.
     #[inline]
     pub(crate) fn has_children(&self) -> bool {
         !matches!(self, Self::Leaf(_))
     }
 
-    /// The number of children, without a load for the arrays.
+    /// Returns the child count without loading the array.
     #[inline]
     pub(crate) fn child_count(&self) -> usize {
         match self {
@@ -210,13 +209,13 @@ impl HeapSubtree {
         }
     }
 
-    /// The header, copied first if the node is shared.
+    /// Borrows the header mutably after copying the node if it's shared.
     #[inline]
     pub(crate) fn make_mut(&mut self) -> &mut SubtreeHeapData {
         with_node!(self, node => &mut Arc::make_mut(node).data)
     }
 
-    /// The header and the children, copied first if the node is shared.
+    /// Borrows the header and children mutably after copying the node if it's shared.
     #[inline]
     pub(crate) fn make_mut_with_children(&mut self) -> (&mut SubtreeHeapData, &mut [Subtree]) {
         with_node!(self, node => {
@@ -225,7 +224,7 @@ impl HeapSubtree {
         })
     }
 
-    /// The header and the children, if no other handle shares the node.
+    /// Borrows the header and children mutably if no other handle shares the node.
     #[inline]
     pub(crate) fn get_mut(&mut self) -> Option<(&mut SubtreeHeapData, &mut [Subtree])> {
         with_node!(self, node => {
@@ -234,8 +233,8 @@ impl HeapSubtree {
         })
     }
 
-    /// The children, mutably, if one of them passes `wanted`. One branch on
-    /// the arity covers the test and the borrow. The node must have no other
+    /// Borrows the children mutably if any child passes `wanted`. The test and
+    /// borrow share one branch on the child count. The node must have no other
     /// handle.
     #[inline]
     pub(crate) fn children_mut_if_any(
@@ -256,13 +255,13 @@ impl HeapSubtree {
         with_node!(self, node => Arc::strong_count(node))
     }
 
-    /// The header's address, which identifies the node.
+    /// Returns the header's address to identify the node.
     #[inline]
     pub(crate) fn as_ptr(&self) -> *const SubtreeHeapData {
         &**self
     }
 
-    /// A new allocation with the same header and retained child handles.
+    /// Copies the header into a new allocation and retains the child handles.
     pub(crate) fn clone_node(&self) -> Self {
         match self {
             Self::Leaf(node) => Self::Leaf(Arc::new((**node).clone())),
@@ -295,9 +294,9 @@ pub(crate) struct SubtreeHeapData {
     pub payload: SubtreePayload,
 }
 
-/// The header's boolean fields, packed into two bytes as C packs them into
-/// bitfields. Eleven bytes of booleans would push every node into the next
-/// block size of glibc's allocator.
+/// Two bytes of flags corresponding to the bitfields in the C header.
+/// Storing the flags as eleven separate booleans would take eleven bytes
+/// and push every node into the next block size in glibc's allocator.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct HeapFlags(u16);
 
@@ -357,7 +356,7 @@ heap_flags! {
 
 #[cfg(test)]
 impl SubtreeHeapData {
-    /// A heap subtree with this header and these children.
+    /// Creates a heap subtree with this header and the given children.
     pub(crate) fn with_children(self, children: impl Into<Children>) -> Subtree {
         Subtree::Heap(HeapSubtree::new(self, children.into()))
     }
@@ -366,8 +365,8 @@ impl SubtreeHeapData {
 /// The number of children a node keeps in an array in its own allocation.
 pub(crate) const INLINE_CHILD_CAPACITY: usize = 3;
 
-/// The children of a node being made. Up to three are kept inline and more in
-/// a Vec, as the node will keep them.
+/// The children of a node under construction. The list uses the same storage
+/// as the finished node. Up to three children fit inline. Longer lists use a Vec.
 #[derive(Clone)]
 pub(crate) enum Children {
     Inline {
@@ -377,7 +376,7 @@ pub(crate) enum Children {
     Heap(Vec<Subtree>),
 }
 
-/// Lists the children, the same however they are stored.
+/// Lists the children in the same format regardless of storage.
 impl std::fmt::Debug for Children {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_list().entries(self.as_slice()).finish()
@@ -437,9 +436,9 @@ impl Children {
         }
     }
 
-    /// Moves a full inline list into a Vec, followed by `tree`. Reductions
-    /// size their list from the child count, so this is rare, and kept out of
-    /// line so that `push` stays small enough to inline.
+    /// Moves a full inline list into a Vec and appends `tree`. Reductions size
+    /// their lists from the child count, so this rarely happens. Keeping this
+    /// code separate makes `push` small enough to inline.
     #[cold]
     #[inline(never)]
     fn spill(&mut self, tree: Subtree) {
@@ -465,8 +464,8 @@ impl Children {
         }
     }
 
-    /// Moves a spilled list that has shrunk to the inline capacity, such as a
-    /// reduction's children after its trailing extras were removed, back inline.
+    /// Moves a spilled list back inline if it fits. A reduction's children can
+    /// fit again after removal of trailing extras.
     #[inline]
     pub(crate) fn compact(&mut self) {
         if let Self::Heap(children) = self
@@ -476,7 +475,7 @@ impl Children {
         }
     }
 
-    /// Moves the children to the end of `out`, leaving this list empty.
+    /// Appends the children to `out` and empties this list.
     #[inline]
     pub(crate) fn append_to(&mut self, out: &mut Vec<Subtree>) {
         match self {
@@ -488,7 +487,7 @@ impl Children {
         }
     }
 
-    /// The children as a Vec, keeping a spilled list's allocation.
+    /// Returns the children as a Vec and reuses the allocation if the list spilled.
     pub(crate) fn into_vec(self) -> Vec<Subtree> {
         match self {
             Self::Heap(children) => children,
@@ -514,9 +513,8 @@ impl From<Vec<Subtree>> for Children {
 }
 
 impl Children {
-    /// Takes the children out of `children`. Up to three are moved inline and
-    /// leave the Vec empty with its allocation, for reuse. A longer list takes
-    /// the Vec itself.
+    /// Takes up to three children inline and leaves the empty Vec allocated for
+    /// reuse. For longer lists, takes ownership of the Vec itself.
     #[inline]
     pub(crate) fn take_from_vec(children: &mut Vec<Subtree>) -> Self {
         if children.len() <= INLINE_CHILD_CAPACITY {
@@ -646,8 +644,8 @@ pub(crate) struct SubtreePool {
     pub free_trees: Vec<Arc<LeafNode>>,
     pub tree_stack: Vec<Subtree>,
 }
-/// Never recursively destroy an arbitrarily deep syntax tree. Shared children
-/// stay shared; uniquely owned descendants are drained on an explicit worklist.
+/// Drops trees of arbitrary depth without recursion. Shared children stay
+/// shared. An explicit worklist drains uniquely owned descendants.
 impl<C: AsMut<[Subtree]>> Drop for HeapNode<C> {
     #[inline]
     fn drop(&mut self) {
@@ -665,8 +663,8 @@ impl<C: AsMut<[Subtree]>> Drop for HeapNode<C> {
 }
 
 fn drop_subtree_children(children: &mut [Subtree]) {
-    // Uniquely owned descendants, whose children are released in turn. The
-    // worklist allocates only once a dropped node has a heap child of its own.
+    // Release the children of each uniquely owned descendant in turn. The
+    // worklist first allocates when a dropped node has a heap child of its own.
     let mut pending: Vec<HeapSubtree> = Vec::new();
     let mut whole = queue_unique_children(children, &mut pending);
     let mut freed: usize = 0;
@@ -681,44 +679,43 @@ fn drop_subtree_children(children: &mut [Subtree]) {
             Err(_) => whole = false,
         });
     }
-    // The old tree of a reparse shares the nodes the new tree reused, so its
-    // drop isn't whole, though it can free 100,000 nodes. The next reparse
-    // takes about as many blocks again, straight from the fastbins, and a
-    // merge there would only cost time.
+    // After a reparse the old tree shares reused nodes with the new tree.
+    // Dropping it can free 100,000 nodes without freeing the whole tree.
+    // The next reparse takes about as many blocks straight from the fastbins,
+    // so merging them would waste time.
     if whole && freed >= MERGE_FREED_NODES_AT {
         merge_freed_nodes();
     }
 }
 
-/// How many nodes a drop of a whole tree frees before it asks the allocator
-/// to merge them, about half a megabyte.
+/// The minimum number of nodes a whole tree must free to trigger a merge
+/// in the allocator. This amounts to about half a megabyte.
 const MERGE_FREED_NODES_AT: usize = 4096;
 
-/// glibc keeps freed blocks of up to 128 bytes unmerged in its fastbins and
-/// hands them out again newest first, so after a whole tree is dropped the
-/// next parse would get its nodes scattered over that tree's memory, and
-/// merge them at its first large request. A request of this size makes glibc
-/// merge them at the drop instead. Other allocators serve it and free it.
+/// Makes glibc merge freed blocks when a whole tree is dropped. Its fastbins
+/// keep blocks of up to 128 bytes unmerged and reuse the most recent ones first.
+/// That would scatter the next parse's nodes across the old tree's memory and
+/// delay the merge until the first large allocation. A request of this size
+/// triggers the merge now. Other allocators just allocate and free the block.
 #[cold]
 #[inline(never)]
 fn merge_freed_nodes() {
     drop(std::hint::black_box(Vec::<u8>::with_capacity(1 << 16)));
 }
 
-/// Moves the uniquely owned heap children to `pending` and drops the rest,
-/// and says whether every heap child was unique.
+/// Moves uniquely owned heap children to `pending` and drops the rest.
+/// Returns whether every heap child was uniquely owned.
 fn queue_unique_children(children: &mut [Subtree], pending: &mut Vec<HeapSubtree>) -> bool {
     let mut unique = true;
     for child in children {
         let Subtree::Heap(node) = std::mem::take(child) else {
             continue;
         };
-        // A child that is still shared, such as a node a newer tree reuses,
-        // only loses this reference. Dropping it costs one atomic decrement,
-        // where a failed try_unwrap costs a compare-exchange and then the same
-        // decrement. If another thread drops its reference meanwhile, this
-        // drop frees the child, and the child's own drop drains its
-        // descendants without recursion.
+        // Shared children, including nodes reused by a newer tree, only lose
+        // this reference. The drop costs one atomic decrement. A failed
+        // try_unwrap would also cost a compare-exchange. If another thread
+        // releases the remaining reference first, this drop frees the child.
+        // The child's own drop drains its descendants without recursion.
         if node.strong_count() > 1 {
             unique = false;
             drop(node);
@@ -790,7 +787,8 @@ pub(crate) fn ts_subtree_array_remove_trailing_extras(
     ts_subtree_array_reverse(destination);
 }
 
-/// ts_subtree_array_remove_trailing_extras for a node's child list.
+/// Removes trailing extras from a node's child list just as
+/// ts_subtree_array_remove_trailing_extras does for an array.
 #[inline]
 pub(crate) fn ts_subtree_children_remove_trailing_extras(
     trees: &mut Children,
@@ -876,9 +874,9 @@ pub(crate) fn ts_subtree_new_leaf(
     )
 }
 
-/// Initialize heap-only token metadata before sharing the header. The callback
-/// is intentionally not invoked for inline leaves; external tokens always take
-/// the heap path, using the same inline eligibility rules as C.
+/// Initializes heap-only token metadata before sharing the header. Inline leaves
+/// bypass the callback. The same rules as in C determine which tokens fit inline.
+/// External tokens always use the heap.
 #[inline]
 pub(crate) fn ts_subtree_new_leaf_with(
     pool: &mut SubtreePool,
@@ -929,8 +927,8 @@ pub(crate) fn ts_subtree_new_leaf_with(
 }
 
 // Keep allocation/pool cleanup off the common inline-leaf construction path.
-// Return only the Arc, not an aggregate Subtree return slot: the caller supplies
-// the known heap tag and keeps the inline-token path independent of that slot.
+// Return only the Arc. The caller supplies the known heap tag, so the inline
+// token path doesn't need an aggregate Subtree return slot.
 #[inline(never)]
 fn new_heap_leaf(
     pool: &mut SubtreePool,
@@ -974,8 +972,8 @@ fn new_heap_leaf(
             .data = header;
         node
     } else {
-        // Initialize fresh allocations directly: no default header to
-        // overwrite, and no uniqueness synchronization before first use.
+        // Initialize fresh allocations directly to avoid overwriting a
+        // default header or synchronizing to check uniqueness before first use.
         Arc::new(HeapNode {
             data: header,
             children: [],
@@ -1035,8 +1033,8 @@ pub(crate) fn ts_subtree_new_error(
 
 pub(crate) fn ts_subtree_clone(tree: &Subtree) -> Subtree {
     match tree {
-        // A new header and child buffer, with retained child handles. Immutable
-        // external scanner bytes can remain shared even when the header is not.
+        // Allocate a new header and child buffer but retain the child handles.
+        // Immutable external scanner bytes can still be shared across headers.
         Subtree::Heap(data) => Subtree::Heap(data.clone_node()),
         _ => tree.clone(),
     }
@@ -1065,8 +1063,8 @@ pub(crate) fn ts_subtree_compress(
     let mut current = std::mem::take(tree);
 
     for _ in 0..count {
-        // Inspect without cloning: an extra Arc handle here would change C's
-        // ref_count checks and prevent the very rotation we are considering.
+        // Inspect without cloning. An extra Arc handle would change the
+        // result of C's ref_count checks and prevent this rotation.
         let can_rotate = match &current {
             Subtree::Heap(data) if data.strong_count() == 1 && data.child_count() >= 2 => {
                 match &data.children()[0] {
@@ -1119,13 +1117,14 @@ pub(crate) fn ts_subtree_compress(
         summarize_children(grandchild_data, grandchild_children, language);
         summarize_children(child_data, child_children, language);
         if stack.len() > initial_stack_size {
-            // C summarizes this node now and again in the next step, as that
-            // step's child, after its last child is summarized. Nothing reads
-            // it in between. The second summary sets every field again: the
-            // sticky flags from the same children, whose own flags only grew,
-            // and the rest afresh, except that it tests this node's previous
-            // size to tell whether the first child depends on the column. So
-            // only the size is computed now.
+            // C summarizes this node now. In the next step it summarizes the
+            // node again as a child after summarizing its last child. Nothing
+            // reads the node between those steps.
+            //
+            // The second summary recomputes every field. It gets the sticky
+            // flags from the same children, and their flags can only grow.
+            // The test for column dependence in the first child needs this
+            // node's previous size, so summarize only its padding and size now.
             summarize_size(parent_data, parent_children);
         } else {
             summarize_children(parent_data, parent_children, language);
@@ -1135,7 +1134,7 @@ pub(crate) fn ts_subtree_compress(
     *tree = current;
 }
 
-/// The padding and size a summary of the node's children would give it.
+/// Computes the same padding and size as a full summary of the node's children.
 #[inline]
 fn summarize_size(data: &mut SubtreeHeapData, children: &[Subtree]) {
     let mut size = ts_subtree_size(&children[0]);
@@ -1146,7 +1145,7 @@ fn summarize_size(data: &mut SubtreeHeapData, children: &[Subtree]) {
     data.size = size;
 }
 
-/// The header and children of a heap subtree that has no other owner.
+/// Borrows the header and children of a uniquely owned heap subtree.
 #[inline]
 fn unique_heap_mut(tree: &mut Subtree) -> (&mut SubtreeHeapData, &mut [Subtree]) {
     let Subtree::Heap(data) = tree else {
@@ -1163,8 +1162,8 @@ pub(crate) fn ts_subtree_summarize_children(tree: &mut Subtree, language: &Langu
     summarize_children(data, children, language);
 }
 
-// Accumulating a summary does not own the child vector. In particular, fresh
-// reductions can compute it before constructing the node, which has a Drop impl.
+// The summary doesn't own the child vector, so a reduction can compute it
+// before constructing a node with a Drop implementation.
 #[cfg_attr(test, derive(Clone, Debug))]
 struct ChildSummary {
     branch: BranchData,
@@ -1362,8 +1361,8 @@ struct ChildTotals<'a> {
     structural_index: usize,
     alias_sequence: &'a [Symbol],
     is_error: bool,
-    // What the summary needs from the first and the last child, read while
-    // those children are decoded instead of decoding them again afterwards.
+    // Save the data needed for the summary while decoding the first and last
+    // children to avoid decoding them again.
     first_leaf: FirstLeaf,
     first_symbol: Symbol,
     first_repeat_depth: u32,
@@ -1371,8 +1370,8 @@ struct ChildTotals<'a> {
 }
 
 impl ChildTotals<'_> {
-    /// Add one child. Repetition nodes, which balancing rotates, have two
-    /// children, as do many reductions, so that case passes constant positions.
+    /// Adds one child. The repetition nodes rotated during balancing and many
+    /// reductions have two children, so that case uses constant positions.
     #[inline(always)]
     fn add(&mut self, child: &Subtree, is_first: bool, is_last: bool, language: &Language) {
         // Decode the representation once. In particular, inline leaves have
@@ -1675,8 +1674,8 @@ pub(crate) fn ts_subtree_new_node(
     ts_subtree_new_node_with(symbol, children, production_id, language, |_| {})
 }
 
-/// Initialize a reduction's header while it is exclusively owned, before Arc
-/// introduces the need for copy-on-write uniqueness checks.
+/// Initializes a reduction's header before wrapping it in an Arc. Exclusive
+/// ownership avoids the uniqueness checks required for copy-on-write.
 #[inline]
 pub(crate) fn ts_subtree_new_node_with(
     symbol: Symbol,
@@ -1791,9 +1790,9 @@ fn release_heap(pool: &mut SubtreePool, mut data: HeapSubtree) {
         return;
     }
     loop {
-        // Queuing only checks the strong count; prove uniqueness once here.
-        // Weak observers may prevent pooling, in which case normal Arc Drop
-        // still drains the tree iteratively.
+        // Queuing checks only the strong count, so prove uniqueness once here.
+        // If weak references prevent pooling, normal Arc Drop still drains
+        // the tree iteratively.
         match data {
             HeapSubtree::Leaf(mut leaf) => {
                 if let Some(node) = Arc::get_mut(&mut leaf)
@@ -1822,8 +1821,8 @@ fn release_heap(pool: &mut SubtreePool, mut data: HeapSubtree) {
     }
 }
 
-/// Drop shared references immediately, in child order, just as C decrements each
-/// refcount before pushing the newly unreferenced heaps on its LIFO worklist.
+/// Drops shared references immediately in child order. C decrements each
+/// refcount before pushing newly unreferenced heaps onto its LIFO worklist.
 fn subtree_queue_release(stack: &mut Vec<Subtree>, tree: Subtree) {
     // Shared references need only their normal Arc drop. Avoid get_mut's weak
     // counter synchronization unless this could actually be the final owner.
@@ -2166,8 +2165,8 @@ pub(crate) fn ts_subtree__write_to_string(
                     structural_index += 1;
                 }
             }
-            // The C writer recurses left to right; use a worklist to avoid a
-            // call-stack overflow when rendering deeply nested trees.
+            // Follow the C writer's left-to-right order. A worklist avoids
+            // overflowing the call stack when rendering deeply nested trees.
             stack[children_start..].reverse();
         }
     }
@@ -2307,9 +2306,9 @@ pub(crate) fn ts_subtree_external_scanner_state(tree: &Subtree) -> Option<&Exter
 }
 
 pub(crate) fn ts_subtree_external_scanner_state_eq(tree: &Subtree, other: &Subtree) -> bool {
-    // Stack versions and the token cache commonly share the same snapshot (or
-    // both have no scanner). Their states cannot differ; avoid decoding headers
-    // and comparing byte slices for identical handles.
+    // Stack versions and the token cache often share a snapshot or both lack
+    // a scanner. Identical handles imply equal states, so skip decoding the
+    // headers and comparing the byte slices.
     if tree.ptr_eq(other) {
         return true;
     }
@@ -2333,9 +2332,9 @@ impl Subtree {
         matches!(self, Self::Null)
     }
 
-    /// Moves `tree` into this handle, which must be null. An assignment would
-    /// drop the null handle first, and that drop is a call, since the compiler
-    /// doesn't inline `Subtree`'s drop with five Arc types behind a heap handle.
+    /// Moves `tree` into a null handle. Assignment would call `Subtree`'s drop
+    /// on the null handle first. The compiler doesn't inline that call because
+    /// a heap handle can contain five different Arc types.
     #[inline]
     pub(crate) fn fill(&mut self, tree: Subtree) {
         debug_assert!(self.is_null(), "only a null subtree is filled");
@@ -2361,7 +2360,7 @@ impl Subtree {
             _ => None,
         }
     }
-    /// C's `a.ptr == b.ptr`: value equality for inline words, identity for heaps.
+    /// Compares inline words by value and heaps by identity (`a.ptr == b.ptr` in C).
     pub fn ptr_eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Null, Self::Null) => true,
@@ -2497,15 +2496,16 @@ pub(crate) fn ts_subtree_production_id(tree: &Subtree) -> u16 {
 pub(crate) fn ts_subtree_repeat_depth(tree: &Subtree) -> u32 {
     match tree.heap().map(|data| &data.payload) {
         Some(SubtreePayload::Branch(data)) => u32::from(data.repeat_depth),
-        // C does not check child_count here: repeat_depth overlaps bytes 16..18
-        // of the external scanner state's inline buffer in SubtreeHeapData's
-        // union. Preserve that value because it affects repetition balancing
-        // (and its progress checkpoints), even though this is a leaf.
+        // C doesn't check child_count here. In the SubtreeHeapData union,
+        // repeat_depth overlaps bytes 16..18 of the inline external scanner
+        // state buffer. Preserve this value because it affects repetition
+        // balancing and its progress checkpoints even on a leaf.
         Some(SubtreePayload::External(ExternalScannerState::Inline { data, .. })) => {
             u32::from(u16::from_ne_bytes([data[16], data[17]]))
         }
-        // A long scanner state's pointer, and an error leaf's lookahead_char,
-        // do not overlap repeat_depth. The leaf constructor zeroes this region.
+        // Neither the pointer to a long scanner state nor an error leaf's
+        // lookahead_char overlaps repeat_depth. The leaf constructor zeroes
+        // this region.
         _ => 0,
     }
 }
@@ -2600,8 +2600,8 @@ pub(crate) fn ts_subtree_is_eof(tree: &Subtree) -> bool {
 pub(crate) fn ts_subtree_from_mut(tree: MutableSubtree) -> Subtree {
     tree
 }
-// Unlike the C reinterpretation, Rust transfers ownership; subsequent heap mutation
-// still goes through HeapSubtree::make_mut. This function needs no unsafe code.
+// Rust transfers ownership instead of reinterpreting the handle as C does.
+// Later heap mutations still use HeapSubtree::make_mut. This requires no unsafe code.
 pub(crate) fn ts_subtree_to_mut_unsafe(tree: Subtree) -> MutableSubtree {
     tree
 }
@@ -3220,8 +3220,8 @@ mod summary_tests {
     use std::sync::LazyLock;
     use tree_sitter_language::{LanguageTables, SymbolMetadata};
 
-    /// ts_subtree_compress as C writes it, summarizing all three nodes of
-    /// every step.
+    /// Implements C's ts_subtree_compress and summarizes all three nodes at
+    /// each step.
     fn compress_like_c(tree: &mut Subtree, count: u32, language: &Language) {
         let mut stack = Vec::new();
         let symbol = tree.heap().unwrap().symbol;
@@ -3260,8 +3260,8 @@ mod summary_tests {
         *tree = current;
     }
 
-    /// A left-deep repetition with leaves of varied sizes, rows and column
-    /// dependence, from a seed.
+    /// Builds a left-deep repetition from a seed. The leaves vary in size,
+    /// row count, and column dependence.
     fn repetition(seed: u64, length: usize, language: &Language) -> Subtree {
         let mut state = seed;
         let mut next = move || {
@@ -3271,8 +3271,8 @@ mod summary_tests {
             (state >> 33) as u32
         };
         let leaf = |next: &mut dyn FnMut() -> u32| {
-            // Rows are rare, so that sizes on one line, where a summary's
-            // column dependence turns on its previous size, are common.
+            // Keep row breaks rare to get many single-line spans. For these
+            // spans the summary uses the previous size to test column dependence.
             let rows = u32::from(next().is_multiple_of(12));
             let bytes = 1 + next() % 300;
             SubtreeHeapData {

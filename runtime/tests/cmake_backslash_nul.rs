@@ -4,9 +4,10 @@ use tree_sitter::{Language, ParseOptions, ParseState, Parser, Point};
 
 #[test]
 fn backslash_nul_recovers_as_one_bracket_content_token() {
-    // NullAfterBackslash.cmake: the escape before an embedded NUL fails normal
-    // lexing. Recovery must consume the entire suffix, including the next line,
-    // as bracket content rather than reducing an argument and a nested ERROR.
+    // In NullAfterBackslash.cmake the escape before an embedded NUL fails
+    // normal lexing. Recovery must consume the entire suffix as bracket
+    // content, including the next line, rather than reducing an argument and a
+    // nested ERROR.
     let source = format!("A({}\\\0\n({}\n", "A".repeat(52), "A".repeat(54)).into_bytes();
     assert_eq!(source.len(), 113);
     assert_eq!(&source[54..57], b"\\\0\n");
@@ -20,8 +21,9 @@ fn backslash_nul_recovers_as_one_bracket_content_token() {
     // fields. A new scanner and an empty-state reset both start at token zero
     // (BRACKET_ARGUMENT_OPEN), enabling content without an opener in recovery.
     for preceding_source in [None, Some("message([[value]])"), Some("#[=[comment]=]")] {
-        // Also split immediately before/after the backslash, NUL, and newline:
-        // an exhausted input chunk is not EOF when recovery scans the suffix.
+        // Also split immediately before and after the backslash, NUL, and
+        // newline. Recovery must distinguish the end of a chunk from EOF while
+        // scanning the suffix.
         for chunk_size in [source.len(), 1, 54, 55, 56, 57] {
             if let Some(preceding_source) = preceding_source {
                 let tree = parser.parse(preceding_source, None).unwrap();

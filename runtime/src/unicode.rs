@@ -1,5 +1,5 @@
-//! Unicode decoding helpers for the lexer. Malformed UTF-8 preserves ICU's
-//! consumed-prefix length and -1 lookahead, rather than replacement characters.
+//! Unicode decoding for the lexer. For malformed UTF-8 the decoder uses ICU's
+//! consumed prefix length and -1 lookahead instead of replacement characters.
 pub(crate) const DECODE_ERROR: i32 = -1;
 
 #[inline]
@@ -58,16 +58,16 @@ pub(crate) fn ts_decode_utf16_be(input: &[u8]) -> (u32, i32) {
 
 fn decode_utf16(input: &[u8], decode_first: fn([u8; 2]) -> u16) -> (u32, i32) {
     let Some(first) = input.get(..2) else {
-        // The C macros read a u16 without checking the byte length. Truncated
-        // code units have no defined C result; report an error safely instead.
+        // The C macros read a u16 without checking the byte length. C has no
+        // defined result for truncated code units, so report an error here.
         return (input.len() as u32, DECODE_ERROR);
     };
     let lead = decode_first([first[0], first[1]]);
     if (0xd800..=0xdbff).contains(&lead)
         && let Some(second) = input.get(2..4)
     {
-        // Preserve unicode.h's U16_NEXT_LE/BE quirk: only the first code
-        // unit is endian-converted; the second is read in native order.
+        // Match U16_NEXT_LE/BE in unicode.h. Convert the byte order of only the
+        // first code unit and read the second in native order.
         let trail = u16::from_ne_bytes([second[0], second[1]]);
         if (0xdc00..=0xdfff).contains(&trail) {
             let code_point =

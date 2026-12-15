@@ -1,4 +1,5 @@
-//! The Markdown inline external scanner, translated from `scanner.c`.
+//! A Rust translation of the external scanner for inline Markdown in
+//! `scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer};
 
@@ -25,7 +26,7 @@ enum Token {
 
 const STATE_EMPHASIS_DELIMITER_IS_OPEN: u8 = 1 << 2;
 
-/// Punctuation as defined by the Markdown spec, not Unicode punctuation.
+/// Checks for punctuation as defined by the Markdown spec rather than Unicode.
 fn is_punctuation(chr: i32) -> bool {
     matches!(chr, 0x21..=0x2f | 0x3a..=0x40 | 0x5b..=0x60 | 0x7b..=0x7e)
 }
@@ -49,8 +50,8 @@ fn parse_leaf_delimiter(
     open_token: Token,
     close_token: Token,
 ) -> bool {
-    // Dispatch already checked the first delimiter. Keep one lookahead per
-    // position; the closing-run search can reuse the final opening lookahead.
+    // Dispatch already checked the first delimiter. Use one lookahead per
+    // position so the closing run search can reuse the last opening lookahead.
     let mut level = 0u8;
     let mut lookahead;
     loop {
@@ -68,9 +69,9 @@ fn parse_leaf_delimiter(
         return true;
     }
     if valid_symbols[open_token as usize] {
-        // Look for a matching closing run, but leave the token end at the end
-        // of the opening run. The opening count wraps; closing runs use size_t
-        // in C. A wrapped zero already matches the empty run at this position.
+        // Look for a matching closing run but keep the token boundary just
+        // after the opening run. C uses size_t for the closing count. If the
+        // opening count wraps to zero, the empty run here already matches.
         if level == 0 || find_closing_run(lexer, lookahead, delimiter, usize::from(level)) {
             *delimiter_length = level;
             lexer.set_result_symbol(open_token as u16);
@@ -84,8 +85,8 @@ fn parse_leaf_delimiter(
     false
 }
 
-/// Alternate ordinary content and delimiter runs, instead of resetting and
-/// comparing a closing counter on every ordinary character.
+/// Alternates between ordinary content and delimiter runs instead of resetting
+/// and comparing a closing counter for every ordinary character.
 fn find_closing_run(
     lexer: &mut dyn Lexer,
     mut lookahead: i32,
@@ -94,8 +95,8 @@ fn find_closing_run(
 ) -> bool {
     loop {
         while lookahead != i32::from(delimiter) {
-            // Zero can be an embedded NUL: only eof() distinguishes it from
-            // end-of-input. Nonzero content needs no virtual EOF query.
+            // Only eof() distinguishes an embedded NUL from the end of the
+            // input. Nonzero content needs no virtual EOF query.
             if lookahead == 0 && lexer.eof() {
                 return false;
             }
@@ -175,8 +176,8 @@ impl Scanner {
                     || valid_symbols[Token::LastTokenPunctuation as usize]
                     || valid_symbols[Token::LastTokenWhitespace as usize])
             {
-                // Deliberately do not recheck valid_symbols[open_token]: C can
-                // emit an opener here even when only the closer is valid.
+                // Don't recheck valid_symbols[open_token]. C can emit an opener
+                // here even when only the closer is valid.
                 self.state |= STATE_EMPHASIS_DELIMITER_IS_OPEN;
                 lexer.set_result_symbol(open_token as u16);
                 return true;
@@ -248,9 +249,9 @@ impl ExternalScanner for Scanner {
     }
 
     fn deserialize(&mut self, buffer: &[u8]) {
-        // Valid snapshots have four bytes; an empty slice resets the state.
-        // C reads past the buffer on malformed short snapshots. Reset those
-        // safely as well, using the same single fixed-width check.
+        // Valid snapshots have four bytes. An empty slice resets the state. C
+        // reads past the end of a malformed short snapshot. Use a single
+        // fixed-width check to reset the state safely in both cases.
         let [
             state,
             code_span_delimiter_length,
@@ -626,8 +627,9 @@ mod tests {
         }
     }
 
-    // Original C control flow: compare all advances, marks, results and state,
-    // including failed scans. EOF queries themselves are pure and can be elided.
+    // Compare all advances, marks, results, and state against the original C
+    // control flow even on failed scans. EOF queries are pure and can be
+    // skipped.
     fn reference_leaf_delimiter(
         lexer: &mut dyn Lexer,
         delimiter_length: &mut u8,
@@ -723,7 +725,8 @@ mod tests {
     #[test]
     fn leaf_run_search_matches_c_for_all_short_suffixes_and_token_sets() {
         for delimiter in *b"`$" {
-            // Exhaustive short suffixes include embedded NUL, which is not EOF.
+            // The exhaustive set of short suffixes includes embedded NUL. It
+            // isn't EOF.
             for suffix_length in 0..=5 {
                 for mut pattern in 0..3usize.pow(suffix_length) {
                     let suffix: Vec<_> = (0..suffix_length)

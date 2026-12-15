@@ -1,4 +1,4 @@
-//! The TOML external scanner, translated from `src/scanner.c`.
+//! A Rust translation of TOML's external scanner in `src/scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer, Symbol};
 
@@ -11,9 +11,10 @@ const MULTILINE_LITERAL_STRING_END: Symbol = 4;
 /// The C scanner has no payload or serialized state.
 pub(crate) struct Scanner;
 
-// The cold non-LF dispatch shares the quote loop for both delimiters.
-// Inline it there to avoid a second call frame; only the delimiter needs to
-// survive the lexer callbacks, with token IDs computed at the final position.
+// Both delimiters use this quote loop. Inline it in the cold path for
+// characters other than LF to avoid a second call frame. Only the delimiter
+// needs to survive the lexer callbacks. Compute token IDs at the final
+// position.
 #[inline(always)]
 fn scan_multiline_string_end(lexer: &mut dyn Lexer, delimiter: i32) -> bool {
     // The caller has checked the first quote and its end-token validity.
@@ -44,9 +45,9 @@ fn scan_multiline_string_end(lexer: &mut dyn Lexer, delimiter: i32) -> bool {
     true
 }
 
-// LF takes the direct path in scan. Dispatch the remaining starts only
-// when needed. Marking this helper cold lets the enabled LF path fall
-// through the entry checks instead of branching around failure returns.
+// The scan method handles LF directly and calls this helper only for other
+// starting characters. Mark it cold so the enabled LF path can fall through the
+// entry checks instead of branching around failure returns.
 #[cold]
 #[inline(never)]
 fn scan_non_newline(lexer: &mut dyn Lexer, valid_symbols: &[bool; 5], mut lookahead: i32) -> bool {
@@ -83,9 +84,9 @@ fn scan_non_newline(lexer: &mut dyn Lexer, valid_symbols: &[bool; 5], mut lookah
         matches!(lookahead, 0 | 0x0a)
     };
     if accepted {
-        // The parser ignores result_symbol on failure. Defer the write
-        // so whitespace-prefixed failed scans do not make a virtual call
-        // solely to produce an unused symbol.
+        // The parser ignores result_symbol on failure. Defer the write to avoid
+        // a virtual call for an unused symbol when a scan fails after
+        // whitespace.
         lexer.set_result_symbol(LINE_ENDING_OR_EOF);
     }
     accepted
@@ -307,7 +308,7 @@ mod tests {
                 MULTILINE_LITERAL_STRING_END,
             ),
         ] {
-            // Include both quote bytes with upper bits set: narrowing the
+            // Include both quote bytes with upper bits set. Narrowing the
             // shared delimiter comparison would change the mark or token.
             for terminator in [
                 -1,
@@ -461,9 +462,9 @@ mod tests {
                         let result = Scanner.scan(&mut lexer, &valid);
                         assert_eq!(result, enabled && accepted, "{input:?}, mask {mask}");
 
-                        // C checks quotes only before whitespace is skipped;
-                        // quote validity must not turn a failed line-ending
-                        // attempt into a multiline string token.
+                        // C checks for quotes only before skipping whitespace.
+                        // A valid quote must not turn a failed line ending scan
+                        // into a multiline string token.
                         let advances = if enabled {
                             length + usize::from(consumes_cr)
                         } else {
@@ -503,9 +504,9 @@ mod tests {
                 i32::MIN,
                 i32::MAX,
             ]) {
-                // Spaces and tabs extend the prefix rather than end it. They
-                // are already tested exhaustively in the preceding test;
-                // this checks every other exit from that loop.
+                // Spaces and tabs extend the prefix rather than ending it. The
+                // preceding test covers both exhaustively. Check every other
+                // way out of the loop here.
                 if matches!(terminator, 0x09 | 0x20) {
                     continue;
                 }

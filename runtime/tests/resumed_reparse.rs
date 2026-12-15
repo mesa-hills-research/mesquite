@@ -1,6 +1,6 @@
-//! A reparse that is canceled again and again, and resumed each time, takes
-//! up node reuse where it stopped. It ends with the same tree and changed
-//! ranges as a reparse that runs through.
+//! Each time a canceled reparse resumes, node reuse continues where it stopped.
+//! Even after repeated cancellations the final tree and changed ranges match
+//! those of an uninterrupted reparse.
 
 use tree_sitter::{InputEdit, ParseOptions, ParseState, Parser, Point, Range, Tree};
 
@@ -22,7 +22,7 @@ fn point_at(text: &str, offset: usize) -> Point {
     Point::new(row, column)
 }
 
-/// The edited text, and the edit that turns `old` into it.
+/// Returns the edited text and the edit that transforms `old` into it.
 fn splice(old: &str, start: usize, removed: usize, inserted: &str) -> (String, InputEdit) {
     let new = format!("{}{}{}", &old[..start], inserted, &old[start + removed..]);
     let edit = InputEdit {

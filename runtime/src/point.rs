@@ -1,4 +1,4 @@
-//! The runtime uses C's 32-bit coordinates; the public API uses `usize`.
+//! The runtime uses C's 32-bit coordinates. The public API uses `usize`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Point {
     pub row: u32,

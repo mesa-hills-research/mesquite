@@ -14,7 +14,7 @@ fn leak(tables: LanguageTables) -> Language {
     Language::from(&*Box::leak(Box::new(tables)))
 }
 
-/// `table` with `edit` applied to its values.
+/// Returns a table with `edit` applied to the values in `table`.
 fn edited<T: tree_sitter_language::Record>(
     table: Table<T>,
     edit: impl FnOnce(&mut Vec<T>),
@@ -60,7 +60,8 @@ static LANGUAGE: LazyLock<Language> = LazyLock::new(|| {
         field_count: 2,
         max_alias_sequence_length: 3,
         parse_table: LargeStates::from_dense(&[1, 3, 6, 8, 1, 1, 0, 10, 12, 0, 2, 2], 6),
-        // State 2 visits symbols in group order: 2, 3, 1, 4, 5. State 3 is empty.
+        // State 2 visits symbols in group order (2, 3, 1, 4, 5). State 3 is
+        // empty.
         small_parse_table: Table::leak(vec![3, 6, 2, 2, 3, 3, 1, 1, 1, 2, 4, 5, 0]),
         small_parse_table_map: Table::leak(vec![0, 12]),
         parse_actions: Table::leak(vec![
@@ -360,7 +361,7 @@ fn table_actions_and_successors() {
     assert_eq!(entry.actions().len(), 2);
     assert!(ts_language_has_reduce_action(language, 0, 1));
     assert_eq!(ts_language_next_state(language, 0, 1), 2);
-    // Only the first action matters for has_reduce; only the last for next_state.
+    // has_reduce uses only the first action and next_state only the last.
     assert!(!ts_language_has_reduce_action(language, 1, 2));
     assert_eq!(ts_language_next_state(language, 1, 2), 0);
     assert_eq!(ts_language_next_state(language, 1, 1), 0);

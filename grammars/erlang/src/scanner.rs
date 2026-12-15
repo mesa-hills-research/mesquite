@@ -1,10 +1,11 @@
-//! Erlang's stateless triple-quoted string scanner, translated from `scanner.c`.
+//! A Rust translation of Erlang's stateless triple-quoted string scanner in
+//! `scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer};
 
 const TQ_STRING: u16 = 0;
 const TQ_SIGIL_STRING: u16 = 1;
-// External token 2 is ERROR_SENTINEL; the C scanner does not inspect it.
+// The C scanner ignores external token 2 (ERROR_SENTINEL).
 
 /// The C scanner has no payload.
 pub(crate) struct Scanner;
@@ -56,8 +57,8 @@ impl ExternalScanner for Scanner {
         lexer.advance(false);
 
         loop {
-            // As in C, the opening newline has already been consumed: a closing
-            // delimiter is considered only after another newline in the body.
+            // As in C, the lexer has already consumed the opening newline. Look
+            // for a closing delimiter only after another newline in the body.
             if lexer.lookahead() == '\n' as i32 {
                 lexer.advance(false);
                 while lexer.lookahead() != '\n' as i32 && is_whitespace(lexer.lookahead()) {

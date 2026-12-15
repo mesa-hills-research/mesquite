@@ -1,7 +1,7 @@
-//! Children looked up by index, in any order, are the children a cursor
-//! steps through. A node's long list of children is held in a balanced tree
-//! of hidden nodes, so a lookup takes time in proportion to the logarithm of
-//! their number, and a loop over them by index in proportion to the number.
+//! Looking up children by index in any order must return the same nodes as
+//! walking them with a cursor. Long child lists use a balanced tree of hidden
+//! nodes. A single lookup takes logarithmic time in the number of children.
+//! Iterating by index takes linear time.
 
 use std::time::Instant;
 
@@ -15,9 +15,9 @@ fn parse(source: &str) -> Tree {
     parser.parse(source, None).unwrap()
 }
 
-/// A JSON array of `items` objects cut off inside the next one: error
-/// recovery makes the root an ERROR node that holds every object, comma and
-/// bracket directly.
+/// Parses a JSON array of `items` complete objects and part of the next one.
+/// Error recovery makes every object, comma, and bracket a direct child of
+/// the ERROR root.
 fn unclosed_json(items: usize) -> Tree {
     let mut source = (0..items).fold(String::from("[\n"), |mut source, ix| {
         source.push_str(&format!("  {{\"id\": {ix}, \"name\": \"item {ix}\"}},\n"));
@@ -31,7 +31,8 @@ fn unclosed_json(items: usize) -> Tree {
     parser.parse(&source, None).unwrap()
 }
 
-/// CMake with `commands` commands at the top level, some of them nested.
+/// Generates CMake source with `commands` top-level entries. Some contain
+/// nested commands.
 fn source(commands: usize) -> String {
     (0..commands)
         .map(|ix| match ix % 4 {
@@ -43,7 +44,7 @@ fn source(commands: usize) -> String {
         .collect()
 }
 
-/// Every node under `node`, depth first.
+/// Appends `node` and its descendants to `out` in depth-first order.
 fn nodes<'tree>(node: Node<'tree>, out: &mut Vec<Node<'tree>>) {
     out.push(node);
     let mut cursor = node.walk();
@@ -129,8 +130,8 @@ fn children_by_index_follow_an_edit() {
 #[test]
 #[ignore = "timing, run by hand in release"]
 fn a_loop_over_children_by_index() {
-    // A root of commands, which hidden nodes hold in a balanced tree, and an
-    // ERROR root, which holds them all directly.
+    // Compare a root that stores commands in a balanced tree of hidden nodes
+    // with an ERROR root that stores its children directly.
     for (items, flat) in [
         (1_000, false),
         (10_000, false),

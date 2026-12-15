@@ -1,5 +1,5 @@
-//! Tests of the query API alone. They use inert tables and explicit matches,
-//! without the query compiler or state machine.
+//! Tests the query API in isolation. Inert tables and explicit matches replace
+//! the query compiler and state machine.
 use super::*;
 use crate::{length::Length, subtree::Subtree, tree::Tree};
 use std::sync::OnceLock;
@@ -300,7 +300,6 @@ fn owned_next_supports_capture_loops_and_preserves_streaming_current_match() {
     assert_eq!(found.captures.len(), 1);
     assert_eq!(found.captures[0].node, current.captures[0].node);
     assert_ne!(found.captures.as_ptr(), current.captures.as_ptr());
-    // This exact loop used to fail when next() only returned &QueryMatch.
     for capture in found.captures {
         assert_eq!(capture.index, 0);
         assert_eq!(capture.node.byte_range(), 0..1);

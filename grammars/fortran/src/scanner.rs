@@ -1,4 +1,4 @@
-//! The Fortran external scanner, translated from `src/scanner.c`.
+//! A Rust translation of Fortran's external scanner in `src/scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer};
 
@@ -24,7 +24,7 @@ struct DoLabel {
     count: i32,
 }
 
-/// The active prefix of C's labels/counts arrays is kept as one bounded stack.
+/// A bounded stack for the active prefix of C's labels and counts arrays.
 #[derive(Default)]
 pub(crate) struct Scanner {
     in_line_continuation: bool,

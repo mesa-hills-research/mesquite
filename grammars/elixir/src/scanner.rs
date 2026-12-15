@@ -1,4 +1,4 @@
-//! The Elixir external scanner, translated from `src/scanner.c`.
+//! A Rust translation of Elixir's external scanner in `src/scanner.c`.
 
 use tree_sitter_language::{ExternalScanner, Lexer};
 
@@ -206,7 +206,7 @@ fn scan_not_in(lexer: &mut dyn Lexer) -> bool {
     if !consume_word(lexer, b"not") {
         return false;
     }
-    // C intentionally permits zero spaces: `notin` follows the same path.
+    // C intentionally accepts zero spaces, so `notin` follows the same path.
     while is_inline_whitespace(lexer.lookahead()) {
         lexer.advance(false);
     }
@@ -380,7 +380,7 @@ fn scan_newline(lexer: &mut dyn Lexer, valid_symbols: &[bool]) -> bool {
     false
 }
 
-/// C uses a null payload: the scanner has no persistent state.
+/// A stateless scanner. The C implementation uses a null payload.
 pub(crate) struct Scanner;
 
 impl ExternalScanner for Scanner {
@@ -698,10 +698,10 @@ mod tests {
                 "{input:?}"
             );
         }
-        // Symbolic operators can end at EOF; word operators cannot.
+        // Symbolic operators can end at EOF but word operators cannot.
         assert!(scan("\n==", &[Token::NewlineBeforeBinaryOperator]).0);
         assert!(!scan("\nwhen", &[Token::NewlineBeforeBinaryOperator]).0);
-        // No keyword whitespace: the colon belongs to the following expression.
+        // Without keyword whitespace the colon belongs to the next expression.
         assert!(scan("\n==:x", &[Token::NewlineBeforeBinaryOperator]).0);
         // The arity heuristic only recognizes ASCII digits.
         assert!(scan("\n== / ٢", &[Token::NewlineBeforeBinaryOperator]).0);

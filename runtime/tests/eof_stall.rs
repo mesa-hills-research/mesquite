@@ -1,12 +1,13 @@
-//! A lex function or external scanner that keeps advancing at the end of the input
-//! never returns: the C library hangs. The port ends that parse with no tree, and the
-//! parser stays usable.
+//! The C library hangs when a lex function or external scanner keeps advancing
+//! at the end of the input and never returns. Mesquite ends the parse without a
+//! tree and leaves the parser usable.
 
 use std::time::{Duration, Instant};
 use tree_sitter::{Language, ParseOptions, ParseState, Parser};
 use tree_sitter_language::{ExternalScanner, LanguageTables, Lexer, StateId};
 
-/// Like the Kotlin scanner bug: skip to the next space, which never comes at the end.
+/// A scanner that reproduces the Kotlin bug by looking for the next space even
+/// at the end of the input.
 struct SkipToSpace;
 
 impl ExternalScanner for SkipToSpace {
@@ -22,7 +23,7 @@ impl ExternalScanner for SkipToSpace {
     fn deserialize(&mut self, _buffer: &[u8]) {}
 }
 
-/// Advances at the end of the input a thousand times, then gives up.
+/// A scanner that gives up after a thousand advances at the end of the input.
 struct Bounded;
 
 impl ExternalScanner for Bounded {
@@ -44,7 +45,7 @@ fn stuck_lex(lexer: &mut dyn Lexer, _state: StateId) -> bool {
     }
 }
 
-/// The CMake grammar with its scanner or its lex function replaced.
+/// Returns the CMake grammar with its scanner or lex function replaced.
 fn cmake_with(change: impl FnOnce(&mut LanguageTables)) -> Language {
     let mut tables = tree_sitter_cmake::language().clone();
     change(&mut tables);
@@ -82,7 +83,7 @@ fn a_stalled_scanner_or_lexer_ends_the_parse_with_no_tree() {
             assert!(parsed.is_none(), "{source:?}");
             assert!(start.elapsed() < Duration::from_secs(10));
 
-            // The parse was reset: the next one starts over.
+            // The reset makes the next parse start over.
             parser.set_language(&cmake).unwrap();
             let tree = parser.parse(source, None).unwrap();
             assert!(!tree.root_node().has_error(), "{source:?}");

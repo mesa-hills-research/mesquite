@@ -31,8 +31,9 @@ pub(crate) enum SymbolType {
     Auxiliary,
 }
 pub(crate) const BUILTIN_SYM_ERROR_REPEAT: Symbol = tree_sitter_language::BUILTIN_SYM_ERROR - 1;
-/// The input owns/borrows its latest chunk. `read` replaces it; `chunk` does not
-/// call the client. This avoids copying large suffixes returned by callbacks.
+/// An input that owns or borrows its latest chunk. `read` replaces that chunk
+/// and `chunk` accesses it without calling the client. This avoids copying
+/// large suffixes returned by callbacks.
 pub(crate) trait Input {
     fn read(&mut self, byte: u32, point: Point);
     fn chunk(&self) -> &[u8];

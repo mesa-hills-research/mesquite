@@ -5,8 +5,9 @@ use tree_sitter::{InputEdit, Language, ParseOptions, ParseState, Parser, Point, 
 const SOURCES: [&str; 3] = [
     "message(\"${var\twith\ttab}\")\n",
     "message(\"${var with space}\")\n",
-    // Reduced Registry-query.cmake: a valid second variable reference must
-    // stay within recovery content after whitespace in the first one's name.
+    // This reduced case from Registry-query.cmake has whitespace in the first
+    // variable name. The valid second reference must stay within the recovery
+    // content.
     "message(\"${CMAKE_ CURRENT_SOURCE_DIR}/${FILE_DIR}\")\n",
 ];
 
@@ -17,11 +18,11 @@ fn whitespace_in_quoted_variable_names_does_not_nest_errors() {
         let mut parser = Parser::new();
         parser.set_language(&language).unwrap();
 
-        // Check initial state and reuse after bracket argument/comment scans.
-        // C's calloc and empty-snapshot reset select BRACKET_ARGUMENT_OPEN,
-        // allowing bracket content during recovery even without an opener.
-        // An inert or retained token nests an extra ERROR around the quote,
-        // dollar sign, and opening brace instead.
+        // Check initial state and reuse after scanning bracket arguments or
+        // comments. Both calloc and an empty-snapshot reset in C select
+        // BRACKET_ARGUMENT_OPEN. This allows bracket content during recovery
+        // even without an opener. An inert or retained token would nest an
+        // extra ERROR around the quote, dollar sign, and opening brace.
         for preceding_source in [None, Some("message([[value]])"), Some("#[=[comment]=]")] {
             if let Some(preceding_source) = preceding_source {
                 let tree = parser.parse(preceding_source, None).unwrap();

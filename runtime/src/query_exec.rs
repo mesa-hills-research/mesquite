@@ -1,4 +1,4 @@
-//! Query matching state machine, translated from query.c.
+//! The query matching state machine from query.c.
 use super::*;
 use crate::{
     clock::{clock_is_gt, clock_is_null, clock_now},
@@ -705,7 +705,8 @@ mod tests {
         cursor.config.states[0].step_index = 1;
         assert!(!ts_query_cursor__should_descend(&cursor, false));
 
-        // C promotes the two u16 depths before addition; it does not wrap at u16.
+        // C promotes both u16 depths before adding them, so the sum doesn't
+        // wrap at 16 bits.
         cursor.depth = u32::from(u16::MAX);
         cursor.config.states[0].start_depth = u16::MAX;
         cursor.config.states[0].step_index = 0;

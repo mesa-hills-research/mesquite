@@ -1,11 +1,9 @@
-//! `tree_sitter_language`: the plain-data tables of a tree-sitter grammar, in the shape the
-//! ported runtime reads them.
+//! `tree_sitter_language` defines the data tables Mesquite uses for tree-sitter grammars.
+//! Each grammar crate (`mesquite_<key>`) uses this library to decode the converter's
+//! output (`tables.bin`) and exports its grammar as a [`LanguageFn`].
 //!
-//! The grammar crates (`mesquite_<key>`) decode their table blobs (`tables.bin`,
-//! written by the converter) with it, and export their grammar as a [`LanguageFn`].
-//!
-//! Each item mirrors a part of tree-sitter's `parser.h` (v0.25.10, ABI 15) so runtime C
-//! code can be translated one to one:
+//! The types and functions correspond directly to those in tree-sitter's `parser.h`
+//! (v0.25.10, ABI 15) so the C runtime code can be translated one to one:
 //!
 //! | C (`parser.h`)                   | Rust                                          |
 //! |----------------------------------|-----------------------------------------------|
@@ -21,22 +19,22 @@
 //! | `TSLanguage`                     | [`LanguageTables`]                            |
 //! | `TSLanguageMetadata`             | [`LanguageMetadata`]                          |
 //!
-//! Differences from C, all deliberate:
+//! Mesquite differs from C by design in a few places:
 //!
-//! - The grammar crates embed their tables as a binary blob (see
-//!   [`LanguageTables::decode`]) instead of huge array literals. The large arrays, the
-//!   parse tables, parse actions, lex modes and primary states, are [`Table`]s read in
-//!   place from the blob, as C reads its static arrays, so a grammar costs no memory
-//!   or time for the parts of its tables a parse doesn't touch. The small ones are
-//!   copied into `Vec`s the first time the grammar is used.
-//! - Arrays have their exact lengths, so out-of-range reads panic instead of reading
-//!   other memory. `parse_actions` keeps C's layout: a header entry followed by its
-//!   actions, at the same offsets the parse tables refer to.
-//! - Strings are `&str`s; `field_names[0]` (NULL in C) is `None`.
-//! - The external scanner is a trait object made by [`ExternalScannerTables::create`]:
-//!   `create` returns the scanner and `Drop` replaces C's `destroy`. `serialize` takes
-//!   `&mut self` like C's `void *payload`.
-//! - `lex_fn`/`keyword_lex_fn` are Rust functions over `&mut dyn Lexer`.
+//! - Grammar crates embed the tables as a binary blob instead of large array literals
+//!   (see [`LanguageTables::decode`]). On first use the decoder copies the small
+//!   arrays into `Vec`s.
+//! - The runtime reads the large arrays in place through [`Table`], just as C reads
+//!   static arrays. This covers the parse tables, parse actions, lex modes, and primary
+//!   states. Unused parts of these tables cost no time or memory during a parse.
+//! - Each array has its exact length, so out-of-range reads panic instead of accessing
+//!   other memory. `parse_actions` keeps C's layout. Each header precedes its actions
+//!   at the offsets used in the parse tables.
+//! - Strings are `&str`s. `field_names[0]` is `None` (`NULL` in C).
+//! - [`ExternalScannerTables::create`] returns the external scanner as a trait object.
+//!   `Drop` replaces C's `destroy`. `serialize` can mutate the scanner state through
+//!   `&mut self` just as C can through `void *payload`.
+//! - `lex_fn` and `keyword_lex_fn` are Rust functions that take `&mut dyn Lexer`.
 #![forbid(unsafe_code)]
 
 use std::fmt;
@@ -57,15 +55,15 @@ pub type FieldId = u16;
 pub const BUILTIN_SYM_ERROR: Symbol = Symbol::MAX;
 /// `ts_builtin_sym_end`: the end-of-input token.
 pub const BUILTIN_SYM_END: Symbol = 0;
-/// `TREE_SITTER_SERIALIZATION_BUFFER_SIZE`: the size of the buffer external scanners
-/// serialize into.
+/// The buffer size for serializing external scanner state
+/// (`TREE_SITTER_SERIALIZATION_BUFFER_SIZE`).
 pub const SERIALIZATION_BUFFER_SIZE: usize = 1024;
 
 /// The magic bytes that start a table blob.
 pub const BLOB_MAGIC: &[u8; 8] = b"TSPORTTB";
-/// The blob format version this crate decodes. It changes whenever the layout does,
-/// so an old blob fails with a clear message instead of decoding garbage. Version 2
-/// stores the large states' parse table without its zeros ([`LargeStates`]).
+/// The supported blob format version. It changes with the layout so the decoder
+/// rejects old blobs with a clear message instead of misinterpreting them. Version 2
+/// omits zero entries from the parse table for large states ([`LargeStates`]).
 pub const BLOB_FORMAT_VERSION: u32 = 2;
 
 /// `TSSymbolMetadata`.
@@ -92,9 +90,9 @@ pub struct FieldMapEntry {
     pub inherited: bool,
 }
 
-/// `TSLexerMode` (ABI 15). ABI-14 grammars have `TSLexMode`, without
-/// `reserved_word_set_id`; their modes carry 0 there, as the C runtime's
-/// `ts_language_lex_mode_for_state` returns for them.
+/// The lexer mode (`TSLexerMode` in ABI 15). ABI 14 uses `TSLexMode` and lacks the
+/// `reserved_word_set_id` field. For these grammars the field is 0 here and in the
+/// result of the C runtime's `ts_language_lex_mode_for_state`.
 ///
 /// `lex_state` is `StateId::MAX` (`(TSStateId)(-1)`) for states that never lex.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -112,15 +110,16 @@ pub struct CharacterRange {
 }
 
 impl CharacterRange {
-    /// A range from `start` to `end`, both inclusive.
+    /// Creates the inclusive range from `start` to `end`.
     pub const fn new(start: i32, end: i32) -> Self {
         Self { start, end }
     }
 }
 
-/// `set_contains` from `parser.h`: whether `lookahead` falls in one of `ranges`, which
-/// are sorted and disjoint. The same binary search as C, so it probes the same ranges.
-/// C reads `ranges[0]` of an empty set (undefined behaviour); this returns `false`.
+/// Returns whether `lookahead` falls in any of the sorted, disjoint `ranges`.
+/// The binary search probes the same ranges as `set_contains` in `parser.h`.
+/// For an empty set this function returns `false`. C reads `ranges[0]` instead
+/// (undefined behaviour).
 pub fn set_contains(ranges: &[CharacterRange], lookahead: i32) -> bool {
     if ranges.is_empty() {
         return false;
@@ -142,11 +141,11 @@ pub fn set_contains(ranges: &[CharacterRange], lookahead: i32) -> bool {
     lookahead >= range.start && lookahead <= range.end
 }
 
-/// `TSParseAction`: the C union, as an enum. The variant is C's `type`
-/// (`TSParseActionTypeShift`, `...Reduce`, `...Accept`, `...Recover`).
+/// The `TSParseAction` union represented as an enum. Each variant corresponds to a
+/// C `type` value (`TSParseActionTypeShift`, `...Reduce`, `...Accept`, `...Recover`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ParseAction {
-    /// `SHIFT(state)`, `SHIFT_REPEAT(state)` (`repetition`) or `SHIFT_EXTRA()`
+    /// `SHIFT(state)`, `SHIFT_REPEAT(state)` (`repetition`), or `SHIFT_EXTRA()`
     /// (`extra`, with `state` 0).
     Shift {
         state: StateId,
@@ -172,14 +171,14 @@ pub enum ParseAction {
 pub enum ParseActionEntry {
     /// `{.entry = {.count, .reusable}}`.
     Header { count: u8, reusable: bool },
-    /// An action of the list whose header precedes it.
+    /// An action in the list that starts at the preceding header.
     Action(ParseAction),
 }
 
 impl ParseActionEntry {
-    /// The action of an [`ParseActionEntry::Action`] entry. Panics when called on a
-    /// header. [`LanguageTables::validate`] checks that the `count` entries after every
-    /// header are actions.
+    /// Returns the action in a [`ParseActionEntry::Action`] entry. Panics on a header.
+    /// [`LanguageTables::validate`] checks that each header is followed by `count`
+    /// actions.
     pub fn action(&self) -> &ParseAction {
         match self {
             ParseActionEntry::Action(action) => action,
@@ -198,83 +197,87 @@ pub struct LanguageMetadata {
     pub patch_version: u8,
 }
 
-/// The Rust counterpart of `TSLexer`, the interface the lex functions and external
-/// scanners use. `lexer->lookahead` is [`Lexer::lookahead`], `lexer->result_symbol`
-/// is [`Lexer::result_symbol`]/[`Lexer::set_result_symbol`], and each callback is the
-/// method of the same name.
+/// The lexer interface for lex functions and external scanners (`TSLexer` in C).
+/// Each C callback has a method of the same name. Use [`Lexer::lookahead`] to read
+/// `lexer->lookahead` and [`Lexer::result_symbol`] and [`Lexer::set_result_symbol`]
+/// to read and write `lexer->result_symbol`.
 pub trait Lexer {
-    /// The current code point (`lexer->lookahead`): 0 at the end of input.
+    /// Returns the current code point (`lexer->lookahead`) or 0 at the end of input.
     fn lookahead(&self) -> i32;
-    /// The symbol of the token being lexed (`lexer->result_symbol`).
+    /// Returns the symbol of the token being lexed (`lexer->result_symbol`).
     fn result_symbol(&self) -> Symbol;
     /// Sets `lexer->result_symbol`.
     fn set_result_symbol(&mut self, symbol: Symbol);
-    /// `lexer->advance(lexer, skip)`: moves to the next code point; with `skip`, the
-    /// current one is whitespace that does not belong to the token.
+    /// Advances to the next code point (`lexer->advance(lexer, skip)`). If `skip` is
+    /// true, the current code point counts as whitespace outside the token.
     fn advance(&mut self, skip: bool);
-    /// `lexer->mark_end(lexer)`: the token ends at the current position.
+    /// Marks the current position as the end of the token (`lexer->mark_end(lexer)`).
     fn mark_end(&mut self);
-    /// The generated lexers' `ACCEPT_TOKEN(symbol)`: [`Lexer::set_result_symbol`], then
-    /// [`Lexer::mark_end`].
+    /// Implements `ACCEPT_TOKEN(symbol)` for generated lexers by calling
+    /// [`Lexer::set_result_symbol`] and then [`Lexer::mark_end`].
     fn accept_token(&mut self, symbol: Symbol) {
         self.set_result_symbol(symbol);
         self.mark_end();
     }
-    /// `lexer->get_column(lexer)`: the column of the current position.
+    /// Returns the current column (`lexer->get_column(lexer)`).
     fn get_column(&mut self) -> u32;
-    /// `lexer->is_at_included_range_start(lexer)`.
+    /// Returns whether the lexer is at the start of an included range
+    /// (`lexer->is_at_included_range_start(lexer)`).
     fn is_at_included_range_start(&self) -> bool;
-    /// `lexer->eof(lexer)`: whether the lexer is at the end of input.
+    /// Returns whether the lexer is at the end of input (`lexer->eof(lexer)`).
     fn eof(&self) -> bool;
-    /// `lexer->log(lexer, format, ...)`: debug logging; does nothing unless the lexer
-    /// implements it.
+    /// Logs a debug message (`lexer->log(lexer, format, ...)`). The default
+    /// implementation does nothing.
     fn log(&mut self, _args: fmt::Arguments<'_>) {}
 }
 
-/// A grammar's lex function (`bool (*lex_fn)(TSLexer *, TSStateId)`): lexes one token
-/// starting in `state` and returns whether it accepted one.
+/// A grammar's lex function (`bool (*lex_fn)(TSLexer *, TSStateId)`). It lexes one
+/// token starting in `state` and returns whether it accepted a token.
 pub type LexFn = fn(&mut dyn Lexer, StateId) -> bool;
 
-/// Creates a grammar's external scanner (C's `external_scanner.create`).
+/// A function that creates a grammar's external scanner (C's `external_scanner.create`).
 pub type ScannerCreateFn = fn() -> Box<dyn ExternalScanner>;
 
-/// An external scanner: the `scan`, `serialize` and `deserialize` callbacks of a C
-/// scanner, over the scanner's own state (`self`, C's `void *payload`). Dropping it
-/// is `destroy`.
+/// An external scanner with the same `scan`, `serialize`, and `deserialize` callbacks
+/// as a C scanner. The scanner keeps its state in `self` instead of C's `void *payload`.
+/// Dropping the scanner replaces `destroy`.
 pub trait ExternalScanner: Send {
-    /// `scan(payload, lexer, valid_symbols)`: `valid_symbols` has one flag per external
-    /// token (`external_token_count` of them), indexed like the grammar's external
-    /// token enum.
+    /// Scans for an external token (`scan(payload, lexer, valid_symbols)`).
+    /// `valid_symbols` has `external_token_count` flags, one per external token in
+    /// the order of the grammar's external token enum.
     fn scan(&mut self, lexer: &mut dyn Lexer, valid_symbols: &[bool]) -> bool;
-    /// `serialize(payload, buffer)`: writes the scanner state into `buffer`
-    /// ([`SERIALIZATION_BUFFER_SIZE`] bytes) and returns how many bytes it wrote.
+    /// Writes the scanner state into `buffer` and returns the number of bytes written
+    /// (`serialize(payload, buffer)`). The buffer holds [`SERIALIZATION_BUFFER_SIZE`]
+    /// bytes.
     fn serialize(&mut self, buffer: &mut [u8]) -> usize;
-    /// `deserialize(payload, buffer, length)`: restores the state `serialize` wrote;
-    /// an empty `buffer` resets the scanner.
+    /// Restores the state saved by `serialize` (`deserialize(payload, buffer, length)`).
+    /// An empty `buffer` resets the scanner.
     fn deserialize(&mut self, buffer: &[u8]);
 }
 
 /// The `external_scanner` part of `TSLanguage`.
 #[derive(Clone)]
 pub struct ExternalScannerTables {
-    /// `external_scanner.states`, flattened: row `i` (the valid external tokens of
-    /// external lex state `i`) is `states[i * external_token_count..][..external_token_count]`.
-    /// Row 0 is all `false`.
+    /// The flattened `external_scanner.states` array. Row `i` marks valid external
+    /// tokens for external lex state `i`. To read it, use
+    /// `states[i * external_token_count..][..external_token_count]`. All entries
+    /// in row 0 are `false`.
     pub states: Vec<bool>,
     /// `external_scanner.symbol_map`: the grammar symbol of each external token.
     pub symbol_map: Vec<Symbol>,
-    /// Creates a scanner (C's `create`).
+    /// The scanner constructor (C's `create`).
     pub create: ScannerCreateFn,
 }
 
-/// `TSLanguage`: every table of one grammar, with C's field names.
+/// All tables for one grammar. The fields have the same names as in C's `TSLanguage`.
 #[derive(Clone)]
 pub struct LanguageTables {
-    /// `abi_version` (`version` in ABI 14): 14 or 15.
+    /// The ABI version (14 or 15). C calls it `version` in ABI 14 and `abi_version`
+    /// in ABI 15.
     pub abi_version: u32,
-    /// `name` (ABI 15; `None` for ABI 14).
+    /// The grammar's `name` in ABI 15 or `None` in ABI 14.
     pub name: Option<&'static str>,
-    /// `metadata` (ABI 15; `None` for ABI 14).
+    /// The grammar's `metadata` in ABI 15 or `None` in ABI 14.
     pub metadata: Option<LanguageMetadata>,
     pub symbol_count: u32,
     pub alias_count: u32,
@@ -285,23 +288,23 @@ pub struct LanguageTables {
     pub production_id_count: u32,
     pub field_count: u32,
     pub max_alias_sequence_length: u16,
-    /// `parse_table`, C's `large_state_count * symbol_count` values, stored without
-    /// its zeros (`parse_table.get(state, symbol)`).
+    /// The nonzero entries of C's `parse_table` of `large_state_count * symbol_count`
+    /// values. Look up an entry with `parse_table.get(state, symbol)`.
     pub parse_table: LargeStates,
-    /// `small_parse_table`: for each small state, a group count, then per group a value,
-    /// a symbol count and that many symbols.
+    /// The `small_parse_table` starts each small state with a group count. Each
+    /// group contains a value, a symbol count, and that many symbols.
     pub small_parse_table: Table<u16>,
     /// `small_parse_table_map`: the offset in `small_parse_table` of each small state
     /// (`state - large_state_count`).
     pub small_parse_table_map: Table<u32>,
-    /// `parse_actions`, at C's offsets: a terminal's value in the parse tables is the
-    /// index of a [`ParseActionEntry::Header`] followed by `count` actions. See
-    /// [`LanguageTables::action_list`].
+    /// The `parse_actions` array uses the same offsets as C. Each terminal entry in
+    /// the parse tables indexes a [`ParseActionEntry::Header`] followed by `count`
+    /// actions. See [`LanguageTables::action_list`].
     pub parse_actions: Table<ParseActionEntry>,
     /// `symbol_names`: `symbol_count + alias_count` names.
     pub symbol_names: Vec<&'static str>,
-    /// `field_names`: `field_count + 1` names, `field_names[0]` is `None` (empty when
-    /// `field_count` is 0).
+    /// An array of `field_count + 1` names with `None` at `field_names[0]`.
+    /// The array is empty when `field_count` is 0.
     pub field_names: Vec<Option<&'static str>>,
     /// `field_map_slices`: one per production id (empty when `field_count` is 0).
     pub field_map_slices: Vec<MapSlice>,
@@ -310,7 +313,8 @@ pub struct LanguageTables {
     pub symbol_metadata: Vec<SymbolMetadata>,
     /// `public_symbol_map`: `symbol_count + alias_count` entries.
     pub public_symbol_map: Vec<Symbol>,
-    /// `alias_map` as in C: runs of `symbol, count, aliases...`, ended by a 0.
+    /// The C `alias_map` layout consists of runs of `symbol, count, aliases...`
+    /// followed by a final 0.
     pub alias_map: Vec<u16>,
     /// `alias_sequences`: `production_id_count * max_alias_sequence_length` symbols.
     pub alias_sequences: Vec<Symbol>,
@@ -325,12 +329,12 @@ pub struct LanguageTables {
     pub external_scanner: Option<ExternalScannerTables>,
     /// `primary_state_ids`: one per state.
     pub primary_state_ids: Table<StateId>,
-    /// `reserved_words` (ABI 15): sets of `max_reserved_word_set_size` symbols each,
-    /// indexed by `LexMode::reserved_word_set_id`, 0-terminated when shorter. Empty
-    /// when `max_reserved_word_set_size` is 0.
+    /// The ABI 15 `reserved_words` sets indexed by `LexMode::reserved_word_set_id`.
+    /// Each set has room for `max_reserved_word_set_size` symbols. Shorter sets end
+    /// with 0. The array is empty when `max_reserved_word_set_size` is 0.
     pub reserved_words: Vec<Symbol>,
     pub max_reserved_word_set_size: u16,
-    /// `supertype_count` (ABI 15; 0 for ABI 14).
+    /// The `supertype_count` from ABI 15 or 0 in ABI 14.
     pub supertype_count: u32,
     /// `supertype_symbols`: `supertype_count` symbols.
     pub supertype_symbols: Vec<Symbol>,
@@ -371,12 +375,12 @@ fn fail<T>(message: impl Into<String>) -> Result<T, DecodeError> {
 }
 
 impl LanguageTables {
-    /// The action list whose header is at `index` in `parse_actions` (the value the
-    /// parse tables hold for a terminal): `(reusable, actions)`, the `count` actions
-    /// after the header. C reads `parse_actions[index].entry` and then
-    /// `(const TSParseAction *)(entry + 1)`.
+    /// Returns `(reusable, actions)` for the list at `parse_actions[index]`. Use
+    /// the terminal's parse table entry as `index`. It points to the header just
+    /// before the `count` actions in the list. C reads `parse_actions[index].entry`
+    /// and then `(const TSParseAction *)(entry + 1)`.
     ///
-    /// Panics if `index` is not a header's index.
+    /// Panics if `index` doesn't point to a header.
     pub fn action_list(&self, index: usize) -> (bool, Table<ParseAction>) {
         match self.parse_actions.get(index) {
             ParseActionEntry::Header { count, reusable } => (
@@ -391,17 +395,17 @@ impl LanguageTables {
         }
     }
 
-    /// Reads a table blob written by the converter, attaching the grammar's lex
-    /// functions and external scanner. The large tables stay in `blob`, and the small
-    /// ones are copied out of it.
+    /// Reads the converter's table blob and attaches the grammar's lex functions and
+    /// external scanner. The decoder copies the small tables and leaves the large
+    /// ones in `blob`.
     ///
-    /// It checks the blob's layout, and that each array has the length its counts
-    /// imply, but not the values inside: [`LanguageTables::validate`] does that, and
-    /// each grammar crate's tests run it on the grammar's blob.
+    /// The decoder checks the blob's layout and each array's length against the
+    /// corresponding counts. To check the values too, call [`LanguageTables::validate`].
+    /// Each grammar crate's tests run this check on its blob.
     ///
-    /// Panics with a message naming the problem when the blob is malformed, was written
-    /// for another format version, or disagrees with the functions given (a keyword
-    /// lex function or a scanner the tables do not expect, or a missing one).
+    /// Panics with a diagnostic message if the blob is malformed or uses a different
+    /// format version. A missing or unexpected keyword lex function or external
+    /// scanner also causes a panic.
     pub fn decode(
         blob: &'static [u8],
         lex_fn: LexFn,
@@ -414,7 +418,8 @@ impl LanguageTables {
         }
     }
 
-    /// [`LanguageTables::decode`], returning the problem instead of panicking.
+    /// Decodes a blob like [`LanguageTables::decode`] but returns an error instead
+    /// of panicking.
     pub fn try_decode(
         blob: &'static [u8],
         lex_fn: LexFn,
@@ -614,21 +619,23 @@ impl LanguageTables {
         Ok(tables)
     }
 
-    /// Checks that the tables are consistent: every array has the length its counts
-    /// imply, every offset and index points inside its array, every parse action is
-    /// well formed, and `parse_actions` is a sequence of headers each followed by its
-    /// actions, with every terminal entry of the parse tables pointing at a header.
-    /// With consistent tables the runtime can index them the way C does, without
-    /// panicking.
+    /// Checks the tables for consistency. The runtime can index the tables the
+    /// same way C does without panicking if these conditions hold:
     ///
-    /// It reads every value of the tables, so it runs in the grammar crates' tests
-    /// rather than each time a program first uses a grammar.
+    /// - Each array's length matches its counts.
+    /// - Every offset and index falls within the corresponding array.
+    /// - `parse_actions` consists of headers followed by their actions. Each action
+    ///   is well formed.
+    /// - Every terminal entry in the parse tables points to a header.
+    ///
+    /// Validation reads every value, so it runs in the grammar crates' tests rather
+    /// than on first use of a grammar.
     pub fn validate(&self) -> Result<(), DecodeError> {
         self.check(true)
     }
 
-    /// The checks of [`LanguageTables::validate`]: those of the lengths, and with
-    /// `values` those of the values too.
+    /// Checks the array lengths for [`LanguageTables::validate`]. When `values` is
+    /// true, also checks their contents.
     fn check(&self, values: bool) -> Result<(), DecodeError> {
         let check = |ok: bool, what: String| if ok { Ok(()) } else { fail(what) };
         if !(14..=15).contains(&self.abi_version) {
@@ -709,7 +716,6 @@ impl LanguageTables {
             self.check_parse_tables()?;
         }
 
-        // Fields.
         if self.field_count == 0 {
             check(
                 self.field_names.len() <= 1
@@ -763,7 +769,6 @@ impl LanguageTables {
             }
         }
 
-        // External scanner.
         match &self.external_scanner {
             None => check(
                 self.external_token_count == 0
@@ -860,14 +865,14 @@ impl LanguageTables {
         Ok(())
     }
 
-    /// The values of the parse tables and parse actions.
+    /// Checks the values in the parse tables and parse actions.
     fn check_parse_tables(&self) -> Result<(), DecodeError> {
         let check = |ok: bool, what: String| if ok { Ok(()) } else { fail(what) };
         let symbols = self.symbol_count as usize;
         let states = self.state_count as usize;
         let large = self.large_state_count as usize;
 
-        // Parse actions: headers, each followed by its actions.
+        // Each header precedes the actions in its list.
         let records = self.parse_actions.records();
         let mut is_header = vec![false; records.len()];
         let mut pos = 0;
@@ -972,7 +977,7 @@ impl LanguageTables {
     }
 }
 
-/// Reads the little-endian blob format (the converter's `blob.rs` writes it).
+/// A reader for the little-endian blob format written by the converter's `blob.rs`.
 struct Reader {
     data: &'static [u8],
     pos: usize,
@@ -1031,7 +1036,7 @@ impl Reader {
             .or_else(|_| fail(format!("string before byte {} is not UTF-8", self.pos)))
     }
 
-    /// A `u32` count followed by that many records, left in place.
+    /// Reads a `u32` count and returns a view of that many records in place.
     fn table<T: Record>(&mut self) -> Result<Table<T>, DecodeError> {
         let count = self.u32()? as usize;
         let size = size_of::<T::Bytes>();
@@ -1046,7 +1051,8 @@ impl Reader {
         }
     }
 
-    /// A `u32` count followed by that many items, each at least `min_size` bytes.
+    /// Reads a `u32` count followed by that many items. Each item takes at least
+    /// `min_size` bytes.
     fn vec<T>(
         &mut self,
         mut item: impl FnMut(&mut Self) -> Result<T, DecodeError>,

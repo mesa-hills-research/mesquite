@@ -1,8 +1,9 @@
-//! The Astro external scanner, translated from `src/scanner.c` and `src/tag.h`.
+//! A Rust translation of Astro's external scanner in `src/scanner.c` and
+//! `src/tag.h`.
 //!
-//! The scanner extends tree-sitter-html's: it also scans the frontmatter's script,
-//! attribute and template expressions, backtick strings, fragments and text, keeping
-//! `{` interpolations and fragments on the tag stack beside the elements.
+//! Astro extends the tree-sitter-html scanner to handle the frontmatter script,
+//! attribute and template expressions, backtick strings, fragments, and text.
+//! The tag stack holds `{` interpolations and fragments alongside elements.
 
 use tree_sitter_language::{ExternalScanner, Lexer, SERIALIZATION_BUFFER_SIZE};
 
@@ -24,8 +25,8 @@ const ATTRIBUTE_BACKTICK_STRING: usize = 13;
 const PERMISSIBLE_TEXT: usize = 14;
 const FRAGMENT_TAG_DELIM: usize = 15;
 
-// The tag types in the order of tag.h's enum, which gives the serialized
-// discriminants, and the names of those with an entry in its name map.
+// Keep the tag types in the enum order from tag.h to preserve the serialized
+// discriminants. Include names for tags in the name map.
 macro_rules! tag_types {
     ($($variant:ident $(: $name:literal)?),* $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -309,7 +310,7 @@ fn scan_comment(lexer: &mut dyn Lexer) -> bool {
 /// Where a JavaScript expression ends (C's `RawTextEndType`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EndType {
-    /// At `"\n---"`, the frontmatter's closing fence.
+    /// The closing fence of the frontmatter (`"\n---"`).
     Frontmatter,
     /// At the `}` that balances the braces.
     Curly,
@@ -322,10 +323,10 @@ enum CommentState {
     MultiLine,
 }
 
-/// One activation of C's mutually recursive `scan_js_expr_with_delimiter` and
-/// `scan_js_backtick_string`. Template strings and the expressions in them nest
-/// without bound, so the scan keeps its activations in a vector rather than on the
-/// call stack.
+/// A frame for `scan_js_expr_with_delimiter` or `scan_js_backtick_string`.
+/// In C these functions call each other recursively. Template strings and
+/// their expressions can nest to any depth, so the scanner stores frames
+/// in a vector instead of using the call stack.
 enum Frame {
     Expr {
         end_type: EndType,
@@ -334,27 +335,30 @@ enum Frame {
         in_comment: CommentState,
     },
     Backtick {
-        /// An expression in `${...}` returned: the loop's closing `advance` is due.
+        /// True after an expression in `${...}` returns. The loop still needs
+        /// its final `advance`.
         resume: bool,
     },
 }
 
 const FRONTMATTER_END: &[u8; 4] = b"\n---";
 
-/// C's `scan_js_expr_with_delimiter`.
+/// Scans a JavaScript expression as in C's `scan_js_expr_with_delimiter`.
 fn scan_js_expr_with_delimiter(lexer: &mut dyn Lexer, end_type: EndType) {
     let mut frames = vec![expr_frame(lexer, end_type)];
     run_js(lexer, &mut frames);
 }
 
-/// C's `scan_js_backtick_string`, with the lexer on the opening backtick.
+/// Scans a string from its opening backtick as in C's
+/// `scan_js_backtick_string`.
 fn scan_js_backtick_string(lexer: &mut dyn Lexer) {
     lexer.advance(false);
     let mut frames = vec![Frame::Backtick { resume: false }];
     run_js(lexer, &mut frames);
 }
 
-/// C's `scan_js_string`: the lexer is on a quote, a double quote or a backtick.
+/// Scans a JavaScript string starting at a single quote, double quote, or
+/// backtick (C's `scan_js_string`).
 fn scan_js_string(lexer: &mut dyn Lexer) {
     if lexer.lookahead() == 0x60 {
         scan_js_backtick_string(lexer);
@@ -363,7 +367,7 @@ fn scan_js_string(lexer: &mut dyn Lexer) {
     }
 }
 
-/// The quoted-string half of C's `scan_js_string`.
+/// Handles the quoted-string case of C's `scan_js_string`.
 fn scan_quoted_string(lexer: &mut dyn Lexer) {
     let str_end_char = lexer.lookahead();
     lexer.advance(false);
@@ -386,8 +390,9 @@ fn scan_quoted_string(lexer: &mut dyn Lexer) {
 /// Enters `scan_js_expr_with_delimiter`.
 fn expr_frame(lexer: &mut dyn Lexer, end_type: EndType) -> Frame {
     lexer.mark_end();
-    // 1: the newline that ends the opening fence (which the parser consumed) also
-    // starts the closing one, so an empty frontmatter ends at once.
+    // Start at 1 because the parser already consumed the newline at the end of
+    // the opening fence. That newline also starts the closing fence, so empty
+    // frontmatter ends immediately.
     Frame::Expr {
         end_type,
         delimiter_index: 1,
@@ -396,8 +401,8 @@ fn expr_frame(lexer: &mut dyn Lexer, end_type: EndType) -> Frame {
     }
 }
 
-/// Runs the loops of the activations in `frames` until the outermost returns. Each
-/// step is one round of the innermost activation's loop.
+/// Runs the loops in `frames` until the outermost call returns. Each step runs
+/// one iteration of the innermost loop.
 fn run_js(lexer: &mut dyn Lexer, frames: &mut Vec<Frame>) {
     while let Some(frame) = frames.last_mut() {
         match frame {
@@ -415,7 +420,6 @@ fn run_js(lexer: &mut dyn Lexer, frames: &mut Vec<Frame>) {
                 match *in_comment {
                     CommentState::NotInComment => {
                         if *end_type == EndType::Frontmatter {
-                            // mark_end at index 0, always.
                             if *delimiter_index == 0 {
                                 lexer.mark_end();
                             }
@@ -453,7 +457,6 @@ fn run_js(lexer: &mut dyn Lexer, frames: &mut Vec<Frame>) {
                             continue;
                         }
                         if c == 0x2f {
-                            // A comment?
                             lexer.advance(false);
                             match lexer.lookahead() {
                                 0x2f => *in_comment = CommentState::SingleLine,
@@ -468,7 +471,7 @@ fn run_js(lexer: &mut dyn Lexer, frames: &mut Vec<Frame>) {
                             *in_comment = CommentState::NotInComment;
                             // Frontmatter fences start with a newline.
                             *delimiter_index = usize::from(*end_type == EndType::Frontmatter);
-                            // So the token ends before a fence that follows the comment.
+                            // End the token before any following fence.
                             lexer.mark_end();
                         }
                     }
@@ -561,9 +564,9 @@ fn scan_permissible_text(lexer: &mut dyn Lexer) -> bool {
             }
             if c == 0x3c {
                 lexer.advance(false);
-                // How the Astro compiler ends a text node: at what may be a start
-                // tag, an end tag, `<?` or a fragment. C tests '/' twice where the
-                // second test means `<!`, so `<!` stays text.
+                // The Astro compiler ends a text node at a possible start tag,
+                // end tag, `<?`, or fragment. C tests '/' twice instead of
+                // checking for `<!` the second time, so `<!` stays text.
                 let next = lexer.lookahead();
                 if is_ascii_alpha(next) || next == 0x2f || next == 0x3f || next == 0x3e {
                     break 'text;
@@ -584,7 +587,7 @@ fn scan_permissible_text(lexer: &mut dyn Lexer) -> bool {
     }
 }
 
-/// The scanner's tag stack: elements, interpolations and fragments.
+/// The scanner's stack of elements, interpolations, and fragments.
 #[derive(Default)]
 pub(crate) struct Scanner {
     tags: Vec<Tag>,
@@ -594,8 +597,8 @@ impl Scanner {
     fn scan_raw_text(&self, lexer: &mut dyn Lexer) -> bool {
         lexer.mark_end();
 
-        // C reads the top of the stack without checking that there is one: the script
-        // or style element whose start tag came before the raw text.
+        // C reads the top of the stack without checking for an empty stack. It
+        // expects the script or style element opened before the raw text.
         let end_delimiter: &[u8] = if self
             .tags
             .last()
@@ -849,7 +852,6 @@ impl ExternalScanner for Scanner {
         }
 
         if !definitely_not_permissible_text && valid_symbols[PERMISSIBLE_TEXT] {
-            // There are no other choices.
             return scan_permissible_text(lexer);
         }
 
@@ -873,7 +875,7 @@ impl ExternalScanner for Scanner {
                 buffer[size + 1] = name_length as u8;
                 size += 2;
 
-                // strncpy: stop at a NUL and pad with zeros.
+                // Stop at a NUL and pad with zeros like strncpy.
                 let name = &tag.custom_tag_name[..name_length];
                 let copy_length = name.iter().position(|&c| c == 0).unwrap_or(name_length);
                 buffer[size..size + copy_length].copy_from_slice(&name[..copy_length]);
@@ -920,8 +922,8 @@ impl ExternalScanner for Scanner {
                     custom_tag_name,
                 });
             }
-            // Tags that didn't fit in the buffer come back as END_ tags, which
-            // keeps the stack's depth.
+            // Restore tags that didn't fit in the buffer as END_ tags to
+            // preserve the stack depth.
             for _ in serialized_tag_count..tag_count {
                 self.tags.push(Tag::default());
             }
@@ -938,7 +940,7 @@ pub(crate) fn create() -> Box<dyn ExternalScanner> {
 mod tests {
     use super::*;
 
-    /// A lexer over a string, recording where `mark_end` was called.
+    /// A string lexer that records where `mark_end` was called.
     struct TestLexer {
         input: Vec<i32>,
         position: usize,
